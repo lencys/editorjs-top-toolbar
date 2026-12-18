@@ -1,0 +1,210 @@
+@import 'editorjs-color-palette/palette.css';
+
+.ett-sticky {
+  position: sticky;
+  top: var(--ett-top, 0px);
+  z-index: 10;
+  align-self: start;
+}
+
+.ett-toolbar,
+.ett-popup {
+  box-sizing: border-box;
+  background: var(--ett-bg, #fff);
+  color: var(--ett-fg, #25344d);
+  border: 1px solid var(--ett-border, #dde2eb);
+  font: 500 14px/1.4 system-ui, sans-serif;
+  text-align: start;
+}
+
+.ett-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  container-type: inline-size;
+  gap: 4px 18px;
+  padding: 8px;
+  border-radius: 12px;
+  box-shadow: 0 2px 6px #152b4c08;
+  overflow: clip;
+  user-select: none;
+}
+
+.ett-toolbar[hidden],
+.ett-popup[hidden] {
+  display: none;
+}
+
+.ett-group {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* Place separators in the gutter, outside the visible edge when a group wraps. */
+.ett-group + .ett-group::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: -10px;
+  top: calc(50% - 10px);
+  height: 20px;
+  border-inline-start: 1px solid var(--ett-border, #dde2eb);
+}
+
+.ett-toolbar .ett-button,
+.ett-popup .ett-menu-item,
+.ett-link-form button {
+  appearance: none;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  min-height: 34px;
+  max-width: 100%;
+  gap: 5px;
+  margin: 0;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+
+.ett-button svg {
+  display: block;
+  flex: none;
+  pointer-events: none;
+}
+
+.ett-button[data-action='textStyle'] span {
+  min-width: 6.5em;
+  text-align: start;
+}
+
+.ett-toolbar .ett-button:disabled,
+.ett-popup .ett-menu-item:disabled,
+.ett-link-form button:disabled {
+  opacity: .38;
+  cursor: default;
+}
+
+.ett-toolbar .ett-button:enabled:hover,
+.ett-popup .ett-menu-item:enabled:hover,
+.ett-link-form button:enabled:hover {
+  background: var(--ett-hover, #f1f4f9);
+}
+
+.ett-toolbar .ett-button:is([aria-pressed='true'], [aria-expanded='true']),
+.ett-popup .ett-menu-item[aria-pressed='true'] {
+  background: var(--ett-active, #e5eeff);
+  color: var(--ett-accent, #1558bc);
+}
+
+.ett-toolbar .ett-button:focus-visible,
+.ett-popup .ett-menu-item:focus-visible,
+.ett-link-form :is(input, button):focus-visible {
+  outline: 2px solid var(--ett-accent, #1558bc);
+  outline-offset: -2px;
+}
+
+.ett-popup {
+  position: fixed;
+  z-index: 1000;
+  max-width: calc(100vw - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  border-radius: 12px;
+  box-shadow: 0 10px 28px -6px #11284d26, 0 2px 6px #11284d0d;
+}
+
+.ett-popup .ett-menu-item {
+  display: flex;
+  justify-content: space-between;
+  min-width: min(164px, calc(100vw - 28px));
+  width: 100%;
+  gap: 24px;
+  padding-inline: 12px;
+  text-align: start;
+}
+
+.ett-popup .ett-menu-item::after {
+  content: '';
+  width: 9px;
+}
+
+.ett-popup .ett-menu-item[aria-pressed='true']::after {
+  height: 5px;
+  border-inline-start: 2px solid;
+  border-bottom: 2px solid;
+  transform: rotate(-45deg) translateY(-2px);
+}
+
+.ett-link-form {
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: min(300px, calc(100vw - 32px));
+  padding: 8px;
+}
+
+.ett-link-form label {
+  display: grid;
+  gap: 5px;
+  width: 100%;
+}
+
+.ett-link-form input {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  font: inherit;
+  padding: 8px;
+  border: 1px solid var(--ett-border, #dde2eb);
+  border-radius: 6px;
+  background: var(--ett-bg, #fff);
+  color: inherit;
+}
+
+.ett-link-form button[type='submit'] {
+  padding-inline: 14px;
+  background: var(--ett-accent, #1558bc);
+  color: #fff;
+}
+
+.ett-link-form button[type='submit']:enabled:hover {
+  background: var(--ett-accent, #1558bc);
+  filter: brightness(.9);
+}
+
+.ett-popup .ecp-palette {
+  --ecp-text: var(--ett-fg, #25344d);
+  --ecp-surface: var(--ett-bg, #fff);
+  font-family: inherit;
+}
+
+@container (max-width: 740px) {
+  .ett-toolbar .ett-group { gap: 0; }
+  .ett-toolbar .ett-button { min-width: 30px; padding-inline: 6px; }
+  .ett-button[data-action='textStyle'] span { min-width: 0; }
+}
+
+@media (forced-colors: active) {
+  .ett-toolbar .ett-button[aria-pressed='true'],
+  .ett-popup .ett-menu-item[aria-pressed='true'] {
+    outline: 2px solid Highlight;
+  }
+}
+
+/* Keep inline tools registered for sanitization while using the top toolbar. */
+.ett-editor .ce-inline-toolbar {
+  display: none !important;
+}

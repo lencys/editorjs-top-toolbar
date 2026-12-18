@@ -1,0 +1,58 @@
+{
+  "name": "editorjs-top-toolbar",
+  "version": "0.1.0",
+  "description": "A configurable, sticky formatting toolbar for Editor.js with selection-aware commands, keyboard support and pluggable renderers.",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./style.css": "./style.css"
+  },
+  "files": [
+    "index.js",
+    "selection.js",
+    "renderer.js",
+    "icons.js",
+    "style.css",
+    "commands.js",
+    "popup.js",
+    "history.js",
+    "drag.js"
+  ],
+  "keywords": [
+    "editorjs",
+    "editorjs-plugin",
+    "toolbar",
+    "rich-text",
+    "wysiwyg",
+    "editorjs-top-toolbar"
+  ],
+  "homepage": "https://lencys.github.io/editorjs-top-toolbar/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lencys/editorjs-top-toolbar.git"
+  },
+  "bugs": {
+    "url": "https://github.com/lencys/editorjs-top-toolbar/issues"
+  },
+  "scripts": {
+    "build:demo": "esbuild demo.js --bundle --format=esm --minify --outfile=demo.bundle.js",
+    "test": "npm run build:demo && playwright test --workers=1 --reporter=list"
+  },
+  "peerDependencies": {
+    "@editorjs/editorjs": "^2.30.8"
+  },
+  "dependencies": {
+    "editorjs-color-palette": "0.1.0"
+  },
+  "devDependencies": {
+    "@editorjs/delimiter": "1.4.2",
+    "@editorjs/editorjs": "2.30.8",
+    "@editorjs/header": "2.8.8",
+    "@editorjs/list": "2.0.8",
+    "@editorjs/table": "2.4.5",
+    "@editorjs/underline": "1.2.1",
+    "@playwright/test": "1.60.0",
+    "esbuild": "0.25.12"
+  }
+}
