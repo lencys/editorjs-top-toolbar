@@ -1,5 +1,5 @@
 import { applyColor } from 'editorjs-color-palette';
-import { format, fragments, marks, markState } from './selection.js';
+import { format, marks, markState } from './selection.js';
 
 export const labels = {
   toolbar: 'Text formatting',
@@ -36,7 +36,7 @@ export const labels = {
   table: 'Table',
   delimiter: 'Divider',
   undo: 'Undo',
-  redo: 'Redo'
+  redo: 'Redo',
 };
 
 export const defaultItems = [
@@ -44,7 +44,7 @@ export const defaultItems = [
   ['bold', 'italic', 'underline', 'moreFormatting', 'colorPalette', 'clearFormatting'],
   ['unorderedList', 'orderedList', 'checklist', 'alignment'],
   ['link', 'table', 'delimiter'],
-  ['undo', 'redo']
+  ['undo', 'redo'],
 ];
 
 const lists = { unorderedList: 'unordered', orderedList: 'ordered', checklist: 'checklist' };
@@ -56,73 +56,122 @@ const inline = {
   underline: 'underline',
   link: 'link',
   colorPalette: 'colors',
-  ...Object.fromEntries(extra.map(key => [key, 'marks']))
+  moreFormatting: 'marks',
+  ...Object.fromEntries(extra.map((key) => [key, 'marks'])),
 };
 
+const alignments = ['left', 'center', 'right'];
+
+/**
+ * Build menus from the tools and heading levels configured on this editor.
+ * @param {Map} tools Registered block tools.
+ * @returns {Record<string, string[]>} Allowed values for each menu.
+ */
 export function menus(tools) {
-  const levels = tools.get('header')?.settings.levels ?? [1, 2, 3, 4, 5, 6];
+  let levels = tools.get('header')?.settings.levels ?? [1, 2, 3, 4, 5, 6];
+
   return {
-    textStyle: ['paragraph', ...levels.map(level => 'header' + level)],
+    textStyle: ['paragraph', ...levels.map((level) => 'header' + level)],
     moreFormatting: extra,
-    alignment: ['left', 'center', 'right'],
-    insert: insertions.filter(key => tools.has(key))
+    alignment: alignments,
+    insert: insertions.filter((key) => tools.has(key)),
   };
 }
 
-export function supported(key, tools) {
-  if (key === 'textStyle') return tools.has('header');
-  if (key === 'alignment') return [...tools.values()].some(tool => tool.tunes.has('alignment'));
-  if (Object.hasOwn(lists, key)) return tools.has('list');
-  if (insertions.includes(key)) return tools.has(key);
-  if (key === 'insert') return insertions.some(name => tools.has(name));
-  if (key === 'moreFormatting') return supported('strikethrough', tools);
-  if (Object.hasOwn(inline, key)) {
-    return [...tools.values()].some(tool => tool.inlineTools.has(inline[key]));
+/**
+ * Omit controls unavailable on every block, retaining host commands.
+ * @param {object} toolbar Editor toolbar instance.
+ * @param {string[][]} items Requested groups.
+ * @returns {string[][]} Nonempty groups in the requested order.
+ */
+export function groupsFor(toolbar, items) {
+  let { tools, commands, menus } = toolbar;
+  let available = new Set(['clearFormatting', 'undo', 'redo', ...Object.keys(commands), ...menus.insert]);
+
+  if (tools.has('header')) available.add('textStyle');
+
+  if (tools.has('list')) Object.keys(lists).forEach((key) => available.add(key));
+
+  if (menus.insert.length) available.add('insert');
+
+  for (let tool of tools.values()) {
+    if (tool.tunes.has('alignment')) available.add('alignment');
+
+    for (let [key, name] of Object.entries(inline)) {
+      if (tool.inlineTools.has(name)) available.add(key);
+    }
   }
-  return ['clearFormatting', 'undo', 'redo'].includes(key);
+
+  return items.map((group) => group.filter((key) => available.has(key))).filter((group) => group.length);
 }
 
-/** Controls follow the tools registered on every selected block. */
-export function controlState({ editor, block, ranges, tools, history, commands }) {
-  const parts = fragments(ranges);
-  const pressed = markState(parts);
-  const enabled = {};
-  const blocks = new Set(ranges.map(range => editor.blocks.getBlockByElement(range.startContainer)?.name));
-  const isText = block?.name === 'paragraph' || block?.name === 'header';
-  const heading = block?.holder.querySelector('h1,h2,h3,h4,h5,h6');
-  const textStyle = block?.name === 'header' && heading ? 'header' + heading.tagName[1] : 'paragraph';
+/**
+ * Require inline tools on every selected block. Block actions use the first one.
+ * @param {object} context Host, selected tools, first block and text slices.
+ * @returns {Record<string, boolean>} Commands applicable to this selection.
+ */
+export function enabledControls({ toolbar, block, selected, parts }) {
+  let { tools, commands, history } = toolbar;
+  let isText = block?.name === 'paragraph' || block?.name === 'header';
+  let supportsListsAndAlignment = isText || block?.name === 'list';
+  let enabled = {
+    undo: history.canUndo,
+    redo: history.canRedo,
+    clearFormatting: parts.length > 0,
+    textStyle: isText && tools.has('header'),
+    alignment: supportsListsAndAlignment && tools.get(block.name).tunes.has('alignment'),
+    insert: toolbar.menus.insert.length > 0,
+  };
 
-  for (const [key, tool] of Object.entries(inline)) {
-    enabled[key] = parts.length > 0 && [...blocks].every(name => tools.get(name)?.inlineTools.has(tool));
+  for (let [key, tool] of Object.entries(inline)) {
+    enabled[key] = parts.length > 0 && selected.every((type) => type?.inlineTools.has(tool));
   }
 
-  enabled.moreFormatting = enabled.strikethrough;
-  enabled.clearFormatting = parts.length > 0;
-  enabled.textStyle = isText && tools.has('header');
-  enabled.alignment = (isText || block?.name === 'list') && tools.get(block.name).tunes.has('alignment');
-  const alignment = block?.holder.querySelector('[data-ett-alignment]')?.dataset.ettAlignment;
-  for (const option of ['left', 'center', 'right']) pressed[option] = alignment === option;
-  enabled.undo = history.canUndo;
-  enabled.redo = history.canRedo;
+  for (let key of Object.keys(lists)) enabled[key] = tools.has('list') && supportsListsAndAlignment;
+  for (let key of insertions) enabled[key] = tools.has(key);
+  for (let key of Object.keys(commands)) enabled[key] = true;
 
-  for (const [key, style] of Object.entries(lists)) {
-    enabled[key] = tools.has('list') && (isText || block?.name === 'list');
+  return enabled;
+}
+
+/**
+ * Read display state without changing the selection or moving focus.
+ * @param {object} context Current editor and editable selection.
+ * @returns {object} Renderer state.
+ */
+export function controlState(context) {
+  let { editor, block, parts } = context;
+  let pressed = markState(parts);
+  let heading = block?.name === 'header' && block.holder.querySelector('h1,h2,h3,h4,h5,h6');
+  let textStyle = heading ? 'header' + heading.tagName[1] : 'paragraph';
+  let alignment = block?.holder.querySelector('[data-ett-alignment]')?.dataset.ettAlignment;
+
+  for (let option of alignments) pressed[option] = alignment === option;
+  for (let [key, style] of Object.entries(lists)) {
     pressed[key] = Boolean(block?.holder.querySelector('.cdx-list-' + style));
   }
 
-  for (const key of insertions) enabled[key] = tools.has(key);
-  enabled.insert = insertions.some(key => enabled[key]);
-  for (const key of Object.keys(commands)) enabled[key] = true;
-
-  return { hidden: editor.readOnly.isEnabled, textStyle, enabled, pressed };
+  return {
+    hidden: editor.readOnly.isEnabled,
+    textStyle,
+    enabled: enabledControls(context),
+    pressed,
+  };
 }
 
-/** Keep the block identity and sanitize inline HTML against the destination's tools. */
+/**
+ * Preserve block identity, inline markup allowed by the destination and block tunes.
+ * @param {object} context Current editor, toolbar and block.
+ * @param {string} type Destination block tool.
+ * @param {object} data Destination settings.
+ * @param {object} saved Source block snapshot.
+ * @returns {Promise<object>} Replacement block.
+ */
 async function replaceBlock({ editor, toolbar, block }, type, data, saved) {
-  const { blocks, sanitizer } = editor;
-  const source = saved.data;
-  const html = block.name === 'list' ? source.items[0].content : source.text;
-  const text = sanitizer.clean(html, { br: true, ...toolbar.tools.get(type).baseSanitizeConfig });
+  let { blocks, sanitizer } = editor;
+  let source = saved.data;
+  let html = block.name === 'list' ? source.items[0].content : source.text;
+  let text = sanitizer.clean(html, { br: true, ...toolbar.tools.get(type).baseSanitizeConfig });
 
   if (type === 'list') {
     data.meta = {};
@@ -131,48 +180,90 @@ async function replaceBlock({ editor, toolbar, block }, type, data, saved) {
     data.text = text;
   }
 
-  const index = blocks.getBlockIndex(block.id);
-  const target = blocks.insert(type, data, undefined, index, true, true, block.id);
+  let index = blocks.getBlockIndex(block.id);
+  let target = blocks.insert(type, data, undefined, index, true, true, block.id);
+
   if (!saved.tunes || !Object.keys(saved.tunes).length) return target;
+
   return blocks.update(target.id, undefined, saved.tunes);
 }
 
-/** The block commands operate on the block at the start of the selection. */
-export async function execute(key, value, context) {
-  const { editor, toolbar, block, ranges } = context;
-  const { blocks, caret } = editor;
-  if (Object.hasOwn(toolbar.commands, key)) return toolbar.commands[key]({ ...context, value });
+/**
+ * Edit the first target block, reusing its pre-command history snapshot.
+ * @param {string} key Block command.
+ * @param {string} value Style or alignment.
+ * @param {object} context Editor and selection.
+ * @param {object} [saved] Snapshot when toolbar history is enabled.
+ * @returns {Promise<object|undefined>} Changed block, if any.
+ */
+async function editBlock(key, value, context, saved) {
+  let { block, editor } = context;
+  let { blocks } = editor;
 
-  if (key === 'textColor' || key === 'backgroundColor') return applyColor(ranges, key, value);
-  if (Object.hasOwn(marks, key) || key === 'clearFormatting') return format(ranges, key, value);
+  if (insertions.includes(key)) {
+    let index = block ? blocks.getBlockIndex(block.id) + 1 : blocks.getBlocksCount();
+    let data = {};
 
-  let target;
-  if (key === 'alignment') {
-    const { tunes } = await block.save();
-    target = await blocks.update(block.id, undefined, { ...tunes, alignment: { alignment: value } });
-  } else if (key === 'textStyle') {
-    const type = value === 'paragraph' ? 'paragraph' : 'header';
-    const data = type === 'header' ? { level: Number(value.slice(-1)) } : {};
-    if (type !== block.name) target = await replaceBlock(context, type, data, await block.save());
-    else if (type === 'header') target = await blocks.update(block.id, data, (await block.save()).tunes);
-  } else if (Object.hasOwn(lists, key)) {
-    const style = lists[key];
-    const saved = await block.save();
-    if (block.name !== 'list') {
-      target = await replaceBlock(context, 'list', { style }, saved);
-    } else {
-      const { data } = saved;
-      if (data.style !== style) target = await blocks.update(block.id, { style }, saved.tunes);
-      else if (data.items.length === 1 && !data.items[0].items.length) {
-        target = await replaceBlock(context, 'paragraph', {}, saved);
-      }
+    if (key === 'table') {
+      data.withHeadings = false;
+      data.content = [
+        ['', ''],
+        ['', ''],
+      ];
     }
-  } else if (insertions.includes(key)) {
-    const index = block ? blocks.getBlockIndex(block.id) + 1 : blocks.getBlocksCount();
-    const data = key === 'table' ? { withHeadings: false, content: [['', ''], ['', '']] } : {};
-    target = blocks.insert(key, data, undefined, index, true);
+
+    return blocks.insert(key, data, undefined, index, true);
   }
 
-  if (target && target.name !== 'delimiter') caret.setToBlock(target.id, 'end');
+  saved ??= await block.save();
+
+  if (key === 'alignment') {
+    return blocks.update(block.id, undefined, { ...saved.tunes, alignment: { alignment: value } });
+  }
+
+  if (key === 'textStyle') {
+    let type = value === 'paragraph' ? 'paragraph' : 'header';
+    let data = type === 'header' ? { level: Number(value.slice(-1)) } : {};
+
+    if (type !== block.name) return replaceBlock(context, type, data, saved);
+
+    if (type === 'header' && saved.data.level !== data.level) return blocks.update(block.id, data, saved.tunes);
+
+    return;
+  }
+
+  let style = lists[key];
+
+  if (block.name !== 'list') return replaceBlock(context, 'list', { style }, saved);
+
+  if (saved.data.style !== style) return blocks.update(block.id, { style }, saved.tunes);
+
+  // Toggling a list off must never discard additional or nested items.
+  let { items } = saved.data;
+
+  if (items.length === 1 && !items[0].items.length) return replaceBlock(context, 'paragraph', {}, saved);
+}
+
+/**
+ * Dispatch a validated command without leaking internal text slices to host handlers.
+ * @param {string} key Command identifier.
+ * @param {*} value Command argument.
+ * @param {object} context Selection with toolbar and editor references.
+ * @param {object} [saved] Existing history snapshot for the target block.
+ * @returns {Promise<*>} Command result or updated block.
+ */
+export async function execute(key, value, context, saved) {
+  let { editor, toolbar, block, ranges, parts } = context;
+
+  if (Object.hasOwn(toolbar.commands, key)) return toolbar.commands[key]({ toolbar, editor, block, ranges, value });
+
+  if (key === 'textColor' || key === 'backgroundColor') return applyColor(ranges, key, value);
+
+  if (Object.hasOwn(marks, key) || key === 'clearFormatting') return format(parts, key, value);
+
+  let target = await editBlock(key, value, context, saved);
+
+  if (target && target.name !== 'delimiter') editor.caret.setToBlock(target.id, 'end');
+
   return target;
 }

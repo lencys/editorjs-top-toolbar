@@ -1,6 +1,6 @@
 {
   "name": "editorjs-top-toolbar",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A configurable, sticky formatting toolbar for Editor.js with selection-aware commands, keyboard support and pluggable renderers.",
   "type": "module",
   "main": "./index.js",
@@ -37,7 +37,9 @@
   },
   "scripts": {
     "build:demo": "esbuild demo.js --bundle --format=esm --minify --outfile=demo.bundle.js",
-    "test": "npm run build:demo && playwright test --workers=1 --reporter=list"
+    "test": "npm run build:demo && playwright test --workers=1 --reporter=list",
+    "prettier": "prettier --write \"*.js\" \"*.css\" \"!demo.bundle.*\" index.html",
+    "prettier:check": "prettier --check \"*.js\" \"*.css\" \"!demo.bundle.*\" index.html"
   },
   "peerDependencies": {
     "@editorjs/editorjs": "^2.30.8"
@@ -53,6 +55,21 @@
     "@editorjs/table": "2.4.5",
     "@editorjs/underline": "1.2.1",
     "@playwright/test": "1.60.0",
-    "esbuild": "0.25.12"
+    "esbuild": "0.25.12",
+    "prettier": "3.3.3"
+  },
+  "prettier": {
+    "printWidth": 120,
+    "useTabs": false,
+    "tabWidth": 2,
+    "semi": true,
+    "singleQuote": true,
+    "quoteProps": "consistent",
+    "trailingComma": "all",
+    "bracketSpacing": true,
+    "arrowParens": "always",
+    "htmlWhitespaceSensitivity": "ignore",
+    "embeddedLanguageFormatting": "off",
+    "proseWrap": "always"
   }
 }

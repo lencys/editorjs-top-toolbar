@@ -26,16 +26,18 @@ test.beforeAll(async () => {
           await editor.isReady;
           return { editor, toolbar: window.attach(editor, id + '-bar', options) };
         };
-      `
-    }
+      `,
+    },
   });
 
-  script = outputFiles.find(file => file.path.endsWith('.js')).text;
-  styles = outputFiles.find(file => file.path.endsWith('.css')).text;
+  script = outputFiles.find((file) => file.path.endsWith('.js')).text;
+  styles = outputFiles.find((file) => file.path.endsWith('.css')).text;
 });
 
 test.beforeEach(async ({ page }) => {
-  page.on('pageerror', error => { throw error; });
+  page.on('pageerror', (error) => {
+    throw error;
+  });
   await page.setContent(`
     <div id="north-bar"></div><div id="north"></div>
     <div id="south-bar"></div><div id="south"></div>
@@ -45,7 +47,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 async function select(page, id) {
-  await page.locator('#' + id + ' .ce-paragraph').evaluate(field => {
+  await page.locator('#' + id + ' .ce-paragraph').evaluate((field) => {
     field.focus();
     getSelection().selectAllChildren(field);
   });
@@ -61,7 +63,9 @@ test('two bare editors expose only registered tools and keep selections separate
   const bold = { name: 'Bold' };
 
   await expect(north).toHaveCSS('position', 'sticky');
-  await expect(north.locator('[data-action="table"], [data-action="underline"], [data-action="colorPalette"]')).toHaveCount(0);
+  await expect(
+    north.locator('[data-action="table"], [data-action="underline"], [data-action="colorPalette"]'),
+  ).toHaveCount(0);
   await select(page, 'north');
   await expect(north.getByRole('button', bold)).toBeEnabled();
   await expect(south.getByRole('button', bold)).toBeDisabled();
@@ -73,7 +77,7 @@ test('two bare editors expose only registered tools and keep selections separate
 
   const texts = await page.evaluate(async () => {
     const saved = await Promise.all([first.editor.save(), second.editor.save()]);
-    return saved.map(data => data.blocks[0].data.text);
+    return saved.map((data) => data.blocks[0].data.text);
   });
   expect(texts).toEqual(['north', '<b>south</b>']);
 });
@@ -86,8 +90,8 @@ test('read-only mode hides the toolbar and rejects direct commands until editing
       commands: {
         append({ editor: { blocks }, value = 'New' }) {
           return blocks.insert('paragraph', { text: value }, undefined, blocks.getBlocksCount());
-        }
-      }
+        },
+      },
     });
   });
   const bar = page.getByRole('toolbar', { name: 'Actions' });
@@ -115,7 +119,7 @@ test('a host renderer receives actions and state and releases its controls on de
           const key = groups[0][0];
           this.button = document.createElement('button');
           this.button.textContent = labels[key];
-          this.button.onmousedown = event => event.preventDefault();
+          this.button.onmousedown = (event) => event.preventDefault();
           this.button.onclick = () => onAction(key, this.button);
           holder.append(this.button);
         },
@@ -125,8 +129,8 @@ test('a host renderer receives actions and state and releases its controls on de
         },
         destroy() {
           this.button.remove();
-        }
-      }
+        },
+      },
     });
   });
 
@@ -147,4 +151,74 @@ test('a host renderer receives actions and state and releases its controls on de
   await select(page, 'north');
   await page.getByRole('button', { name: 'Bold' }).click();
   await expect(page.locator('#north b')).toHaveCount(0);
+});
+
+test('SEL-01 a host dropdown can apply saved ranges only within their original editor', async ({ page }) => {
+  await page.evaluate(async () => {
+    window.first = await start('north');
+    window.second = await start('south');
+    document.body.append(document.createElement('select'));
+  });
+
+  const bold = page.locator('#north-bar').getByRole('button', { name: 'Bold' });
+  await select(page, 'south');
+  await expect(page.locator('#south-bar').getByRole('button', { name: 'Bold' })).toBeEnabled();
+  const foreign = await page.evaluateHandle(() => second.toolbar.getRanges());
+  await select(page, 'north');
+  await expect(bold).toBeEnabled();
+  expect(await page.evaluate((ranges) => first.toolbar.run('bold', undefined, ranges), foreign)).toBe(false);
+  await expect(page.locator('.ce-paragraph b')).toHaveCount(0);
+
+  const saved = await page.evaluateHandle(() => first.toolbar.getRanges());
+  await page.getByRole('combobox').focus();
+  await page.evaluate(() => getSelection().removeAllRanges());
+  await expect(bold).toBeDisabled();
+
+  expect(await page.evaluate((ranges) => first.toolbar.run('bold', undefined, ranges), saved)).toBe(true);
+  await expect(page.locator('#north .ce-paragraph b')).toHaveText('north');
+  await expect(page.locator('#south .ce-paragraph b')).toHaveCount(0);
+});
+
+test('SEL-02 remove a link when the selection starts in plain text', async ({ page }) => {
+  await page.evaluate(async () => {
+    window.first = await start('north');
+    await first.editor.blocks.render({
+      blocks: [{ type: 'paragraph', data: { text: 'Read the <a href="https://example.org/">guide</a>' } }],
+    });
+  });
+  const paragraph = page.locator('#north .ce-paragraph');
+  await expect(paragraph.getByRole('link')).toHaveText('guide');
+  await select(page, 'north');
+  await page.locator('#north-bar').getByRole('button', { name: 'Link' }).click();
+  const remove = page.getByRole('button', { name: 'Remove link' });
+  await expect(remove).toBeEnabled();
+  await remove.click();
+
+  await expect(paragraph.locator('a')).toHaveCount(0);
+  await expect(paragraph).toHaveText('Read the guide');
+  expect(await page.evaluate(async () => (await first.editor.save()).blocks[0].data.text)).toBe('Read the guide');
+});
+
+test('SEL-03 reject unrelated editor roots and cancel pending commands on teardown', async ({ page }) => {
+  await page.evaluate(async () => {
+    window.first = await start('north');
+    window.second = await start('south');
+  });
+  await select(page, 'north');
+  await expect(page.locator('#north-bar [data-action="bold"]')).toBeEnabled();
+
+  let pending = await page.evaluate(async () => {
+    let result = first.toolbar.run('bold');
+    first.toolbar.destroy();
+
+    return result;
+  });
+
+  expect(pending).toBe(false);
+  await expect(page.evaluate(() => attach(first.editor, 'north-bar', { root: 'south' }))).rejects.toThrow(/root/);
+  await page.evaluate(() => {
+    first.toolbar = attach(first.editor, 'north-bar', { root: 'north' });
+  });
+  await expect(page.getByRole('toolbar')).toHaveCount(2);
+  await expect(page.locator('.ce-paragraph b')).toHaveCount(0);
 });

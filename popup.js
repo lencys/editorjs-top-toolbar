@@ -1,9 +1,15 @@
 import { createPalette } from 'editorjs-color-palette';
+import { navigate } from './renderer.js';
+import { validLink } from './selection.js';
 
 let nextId = 0;
 
 /** One transient panel per toolbar, outside the editor's scrolling and sticky containers. */
 export default class Popup {
+  /**
+   * Keep menu presentation separate from document edits.
+   * @param {object} options Labels, editor root and selection callbacks.
+   */
   constructor({ labels, onSelect, getRanges, root, paletteLabels }) {
     this.labels = labels;
     this.onSelect = onSelect;
@@ -13,85 +19,111 @@ export default class Popup {
     this.element = null;
   }
 
-  /** Open the requested panel, or dismiss it when its trigger is activated again. */
-  show(key, button, { choices, pressed = {}, href } = {}) {
-    const toggle = this.button === button;
+  /**
+   * Toggle a panel anchored to the active toolbar button.
+   * @param {string} key Control identifier.
+   * @param {HTMLElement} button Anchor and focus return target.
+   * @param {object} options Available choices, active marks or link state.
+   * @returns {void}
+   */
+  show(key, button, { choices, pressed, link }) {
+    let toggle = this.button === button;
     this.close();
+
     if (toggle) return;
 
-    const doc = button.ownerDocument;
-    const view = doc.defaultView;
-    const panel = doc.createElement('div');
+    let doc = button.ownerDocument;
+    let view = doc.defaultView;
+    let panel = doc.createElement('div');
     panel.className = 'ett-popup';
     panel.id = 'ett-popup-' + ++nextId;
     panel.dataset.popup = key;
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-label', this.labels[key]);
 
-    this.element = panel;
-    this.button = button;
-    this.listeners = new view.AbortController();
-    const { signal } = this.listeners;
-
     button.setAttribute('aria-haspopup', 'dialog');
     button.setAttribute('aria-controls', panel.id);
     button.setAttribute('aria-expanded', 'true');
 
-    if (key === 'colorPalette') this.buildPalette();
-    else if (key === 'link') this.buildLink(href);
-    else this.buildChoices(key, choices, pressed);
+    if (key === 'colorPalette') {
+      this.buildPalette(panel);
+    } else if (key === 'link') {
+      this.buildLink(panel, link);
+    } else {
+      this.buildChoices(panel, key, choices, pressed);
+    }
 
-    doc.body.append(panel);
-    this.position();
-
-    doc.addEventListener('pointerdown', (event) => {
-      const path = event.composedPath();
+    this.listeners = new view.AbortController();
+    let { signal } = this.listeners;
+    let reposition = () => this.position();
+    let dismiss = (event) => {
+      let path = event.composedPath();
       if (!path.includes(panel) && !path.includes(button)) this.close();
-    }, { capture: true, signal });
-    doc.addEventListener('keydown', (event) => {
+    };
+
+    let escape = (event) => {
       if (event.key === 'Escape' && !event.isComposing) {
         event.preventDefault();
         event.stopPropagation();
         this.close();
         button.focus({ preventScroll: true });
       }
-    }, { capture: true, signal });
+    };
+
     panel.addEventListener('keydown', (event) => {
       event.stopPropagation();
       if (event.key !== 'Tab') return;
 
       // Resume the document's tab order at the anchor when leaving the portal.
-      const stops = panel.querySelectorAll('input, button:enabled:not([tabindex="-1"])');
+      let stops = panel.querySelectorAll('input, button:enabled:not([tabindex="-1"])');
       if (event.target === stops[event.shiftKey ? 0 : stops.length - 1]) {
         this.close();
         button.focus({ preventScroll: true });
       }
     });
-    view.addEventListener('resize', () => this.position(), { signal });
-    doc.addEventListener('scroll', () => this.position(), { capture: true, signal });
+    doc.addEventListener('pointerdown', dismiss, { capture: true, signal });
+    doc.addEventListener('keydown', escape, { capture: true, signal });
+    view.addEventListener('resize', reposition, { signal });
+    doc.addEventListener('scroll', reposition, { capture: true, signal });
 
-    if (this.palette) this.refreshPalette();
-    else panel.querySelector('input, button')?.focus({ preventScroll: true });
+    // APPEND
+    doc.body.append(panel);
+
+    this.element = panel;
+    this.button = button;
+    this.position();
+
+    if (this.palette) {
+      this.refreshPalette();
+    } else {
+      panel.querySelector('input, button')?.focus({ preventScroll: true });
+    }
   }
 
-  /** Clamp both edges to the viewport, flipping above the trigger when there is more space. */
+  /**
+   * Clamp the panel to the viewport and flip above the button if needed.
+   * @returns {void}
+   */
   position() {
-    const panel = this.element;
-    const anchor = this.button.getBoundingClientRect();
-    const { clientWidth, clientHeight } = panel.ownerDocument.documentElement;
-    const above = anchor.top - 14;
-    const below = clientHeight - anchor.bottom - 14;
-    const flip = below < panel.scrollHeight + 2 && above > below;
+    let panel = this.element;
+    let anchor = this.button.getBoundingClientRect();
+    let { clientWidth, clientHeight } = panel.ownerDocument.documentElement;
+    let above = anchor.top - 14;
+    let below = clientHeight - anchor.bottom - 14;
+    let flip = below < panel.scrollHeight + 2 && above > below;
 
     panel.style.maxHeight = Math.max(0, flip ? above : below) + 'px';
-    const left = Math.min(anchor.left, clientWidth - panel.offsetWidth - 8);
+    let left = Math.min(anchor.left, clientWidth - panel.offsetWidth - 8);
     panel.style.left = Math.max(8, left) + 'px';
     panel.style.top = (flip ? anchor.top - panel.offsetHeight - 6 : anchor.bottom + 6) + 'px';
   }
 
-  /** Keep selection-sensitive editing in the host, including the ranges after each edit. */
-  buildPalette() {
-    const panel = this.element;
+  /**
+   * Keep the palette open for consecutive foreground and highlight changes.
+   * @param {HTMLElement} panel Open dialog.
+   * @returns {void}
+   */
+  buildPalette(panel) {
     this.palette = createPalette({
       root: this.root,
       labels: this.paletteLabels,
@@ -102,9 +134,15 @@ export default class Popup {
         if (this.element === panel) this.refreshPalette();
       },
     });
+
+    // APPEND
     panel.append(this.palette.element);
   }
 
+  /**
+   * Capture fresh ranges because formatting can split text nodes.
+   * @returns {void}
+   */
   refreshPalette() {
     if (this.palette?.capture(this.getRanges())) {
       this.palette.focus(this.swatch);
@@ -112,83 +150,116 @@ export default class Popup {
     }
   }
 
-  /** A non-palette choice completes the interaction before editing the document. */
+  /**
+   * Capture the selection before dismissing a single-use menu.
+   * @param {string} key Command name.
+   * @param {string|null} value Menu item or URL.
+   * @returns {Promise<boolean>} Command status.
+   */
   choose(key, value) {
-    const ranges = this.getRanges();
+    let ranges = this.getRanges();
     this.close();
     return this.onSelect(key, value, ranges);
   }
 
-  buildChoices(key, choices, pressed) {
-    const panel = this.element;
-    for (const choice of choices) {
-      const item = panel.ownerDocument.createElement('button');
-      item.className = 'ett-menu-item';
-      item.type = 'button';
-      item.dataset.value = choice;
-      item.textContent = this.labels[choice] || choice;
+  /**
+   * Build a keyboard-navigable list of command options.
+   * @param {HTMLElement} panel Dialog container.
+   * @param {string} key Menu command.
+   * @param {string[]} choices Available options.
+   * @param {object} pressed Current toggle states.
+   * @returns {void}
+   */
+  buildChoices(panel, key, choices, pressed) {
+    let buttons = choices.map((choice) => {
+      let htmlButton = panel.ownerDocument.createElement('button');
+      htmlButton.className = 'ett-menu-item';
+      htmlButton.type = 'button';
+      htmlButton.dataset.value = choice;
+      htmlButton.textContent = this.labels[choice] || choice;
+      htmlButton.addEventListener('mousedown', (event) => {
+        event.preventDefault();
+      });
+      htmlButton.addEventListener('click', () => {
+        this.choose(key, choice);
+      });
+
       if (typeof pressed[choice] === 'boolean') {
-        item.setAttribute('aria-pressed', String(pressed[choice]));
+        htmlButton.setAttribute('aria-pressed', String(pressed[choice]));
       }
-      item.addEventListener('mousedown', (event) => event.preventDefault());
-      item.addEventListener('click', () => this.choose(key, choice));
-      panel.append(item);
-    }
+
+      return htmlButton;
+    });
 
     panel.addEventListener('keydown', (event) => {
-      const items = [...panel.children];
-      const index = items.indexOf(event.target);
-      const positions = {
-        ArrowUp: (index + items.length - 1) % items.length,
-        ArrowDown: (index + 1) % items.length,
-        Home: 0,
-        End: items.length - 1,
-      };
-      if (!Object.hasOwn(positions, event.key)) return;
-      event.preventDefault();
-      items[positions[event.key]].focus();
+      navigate(event, buttons, 'ArrowUp', 'ArrowDown');
     });
+
+    // APPEND
+    panel.append(...buttons);
   }
 
-  buildLink(href) {
-    const doc = this.element.ownerDocument;
-    const form = doc.createElement('form');
-    form.className = 'ett-link-form';
-    const label = doc.createElement('label');
-    label.textContent = this.labels.link;
-    const input = doc.createElement('input');
-    input.type = 'url';
-    input.required = true;
-    input.value = href || '';
-    input.placeholder = 'https://';
-    label.append(input);
+  /**
+   * Allow removing links from mixed selections even without a shared URL.
+   * @param {HTMLElement} panel Dialog container.
+   * @param {object} link Destination and removal availability.
+   * @returns {void}
+   */
+  buildLink(panel, { href, canUnlink }) {
+    let doc = panel.ownerDocument;
 
-    const submit = doc.createElement('button');
-    submit.type = 'submit';
-    submit.textContent = this.labels.apply;
-    const unlink = doc.createElement('button');
-    unlink.type = 'button';
-    unlink.textContent = this.labels.unlink;
-    unlink.disabled = !href;
-    unlink.addEventListener('click', () => this.choose('link', null));
+    let htmlLabel = doc.createElement('label');
+    htmlLabel.textContent = this.labels.link;
 
-    input.addEventListener('input', () => input.setCustomValidity(''));
-    form.addEventListener('submit', (event) => {
+    let htmlInput = doc.createElement('input');
+    htmlInput.type = 'url';
+    htmlInput.required = true;
+    htmlInput.value = href;
+    htmlInput.placeholder = 'https://';
+    htmlInput.addEventListener('input', () => {
+      htmlInput.setCustomValidity('');
+    });
+
+    let htmlSubmit = doc.createElement('button');
+    htmlSubmit.type = 'submit';
+    htmlSubmit.textContent = this.labels.apply;
+
+    let htmlUnlink = doc.createElement('button');
+    htmlUnlink.type = 'button';
+    htmlUnlink.textContent = this.labels.unlink;
+    htmlUnlink.disabled = !canUnlink;
+    htmlUnlink.addEventListener('click', () => {
+      this.choose('link', null);
+    });
+
+    let htmlForm = doc.createElement('form');
+    htmlForm.className = 'ett-link-form';
+    htmlForm.addEventListener('submit', (event) => {
       event.preventDefault();
-      const value = input.value.trim();
-      if (!/^(https?:\/\/|mailto:)\S+$/i.test(value) || !URL.canParse(value)) {
-        input.setCustomValidity(this.labels.invalidLink);
-        input.reportValidity();
+      let value = htmlInput.value.trim();
+
+      if (!validLink(value)) {
+        htmlInput.setCustomValidity(this.labels.invalidLink);
+        htmlInput.reportValidity();
         return;
       }
+
       this.choose('link', value);
     });
-    form.append(label, submit, unlink);
-    this.element.append(form);
+
+    // APPEND
+    htmlLabel.append(htmlInput);
+    htmlForm.append(htmlLabel, htmlSubmit, htmlUnlink);
+    panel.append(htmlForm);
   }
 
+  /**
+   * Release the popup, its listeners and the palette's temporary preview.
+   * @returns {void}
+   */
   close() {
     if (!this.element) return;
+
     this.listeners.abort();
     this.palette?.clear();
     this.palette = null;
@@ -198,9 +269,5 @@ export default class Popup {
     this.button = null;
     this.element.remove();
     this.element = null;
-  }
-
-  destroy() {
-    this.close();
   }
 }

@@ -1,24 +1,32 @@
 /**
- * Capture each block before validation. Editor.js normally drops empty paragraphs
- * from editor.save(), but deleting one would move the user's editing position.
- * Serialize once so plugins cannot mutate saved states through shared objects.
+ * Save blocks individually to preserve empty paragraphs that editor.save() filters out.
+ * Serialize before running a command so changes to tool data cannot alter history.
+ * @param {object} blocks Editor.js block API.
+ * @param {object} [active] Block whose data the command can reuse.
+ * @returns {Promise<{state: string, selected: object|undefined}>} Serialized document and optional active block data.
+ * @throws {Error} If any block fails to provide its data.
  */
-async function snapshot(blocks) {
-  const values = await Promise.all(Array.from({ length: blocks.getBlocksCount() }, async (_, index) => {
-    const block = blocks.getBlockByIndex(index);
-    const saved = await block.save();
+async function snapshot(blocks, active) {
+  let selected;
+  let pending = Array.from({ length: blocks.getBlocksCount() }, async (_, index) => {
+    let block = blocks.getBlockByIndex(index);
+    let saved = await block?.save();
 
-    if (!saved || saved.data === undefined) {
-      throw new Error('Cannot record a partial Editor.js document.');
-    }
+    if (saved?.data === undefined) throw new Error('Cannot record a partial Editor.js document.');
+
+    if (block.id === active?.id) selected = saved;
 
     return { id: block.id, type: block.name, data: saved.data, tunes: saved.tunes };
-  }));
+  });
 
-  return JSON.stringify(values);
+  let values = await Promise.all(pending);
+
+  return { state: JSON.stringify(values), selected };
 }
 
-/** Per-editor, in-memory history of toolbar commands. */
+/**
+ * Keep a bounded undo and redo history for one editor's toolbar commands.
+ */
 export default class History {
   #blocks;
   #limit;
@@ -26,6 +34,12 @@ export default class History {
   #position = 0;
   #generation = 0;
 
+  /**
+   * Configure how many consecutive toolbar edits this editor can undo.
+   * @param {object} editor Ready Editor.js instance.
+   * @param {number} [limit=30] Maximum command count. Zero disables snapshots.
+   * @throws {RangeError} If the limit is negative or is not a safe integer.
+   */
   constructor(editor, limit = 30) {
     if (!Number.isSafeInteger(limit) || limit < 0) {
       throw new RangeError('History limit must be a non-negative integer.');
@@ -35,33 +49,49 @@ export default class History {
     this.#limit = limit;
   }
 
+  /**
+   * Check for a document state before the current command.
+   * @returns {boolean} Whether undo is available.
+   */
   get canUndo() {
     return this.#position > 0;
   }
 
+  /**
+   * Check for a document state after the current command.
+   * @returns {boolean} Whether redo is available.
+   */
   get canRedo() {
     return this.#position + 1 < this.#states.length;
   }
 
-  /** Invalidate pending snapshots as well as completed commands. */
+  /**
+   * Invalidate both completed commands and in-flight snapshots when typing resumes.
+   * @returns {void}
+   */
   clear() {
     this.#generation++;
     this.#states = [];
     this.#position = 0;
   }
 
-  /** Record one command, even when it operates on multiple blocks. */
-  async record(callback) {
+  /**
+   * Record a command as one edit, even when it affects multiple blocks.
+   * @param {Function} callback Command receiving the saved active block when available.
+   * @param {object} [block] Active Editor.js block.
+   * @returns {Promise<unknown>} Command result, or false if invalidated before execution.
+   */
+  async record(callback, block) {
     if (!this.#limit) return callback();
 
-    const generation = this.#generation;
-    const before = await snapshot(this.#blocks);
-    if (generation !== this.#generation) return;
+    let generation = this.#generation;
+    let { state: before, selected } = await snapshot(this.#blocks, block);
+    if (generation !== this.#generation) return false;
 
-    const result = await callback();
+    let result = await callback(selected);
     if (generation !== this.#generation) return result;
 
-    const after = await snapshot(this.#blocks);
+    let { state: after } = await snapshot(this.#blocks);
     if (generation !== this.#generation) return result;
 
     // A programmatic change may have bypassed the editor's input listeners.
@@ -70,34 +100,31 @@ export default class History {
       this.#position = 0;
     }
 
-    if (before !== after) {
-      this.#states.splice(this.#position + 1, Infinity, after);
+    if (before === after) return result;
 
-      if (this.#position === this.#limit) {
-        this.#states.shift();
-      } else {
-        this.#position++;
-      }
-    }
+    this.#states.splice(this.#position + 1, Infinity, after);
+
+    if (this.#position === this.#limit) this.#states.shift();
+    else this.#position++;
 
     return result;
   }
 
-  async undo() {
-    return this.canUndo && this.#restore(this.#position - 1);
-  }
+  /**
+   * Restore a snapshot only while the live document matches the current history entry.
+   * @param {'undo'|'redo'} direction Requested history step.
+   * @returns {Promise<boolean>} Whether the restore completed without invalidation.
+   */
+  async restore(direction) {
+    let position = this.#position + (direction === 'undo' ? -1 : 1);
 
-  async redo() {
-    return this.canRedo && this.#restore(this.#position + 1);
-  }
+    if (position < 0 || position >= this.#states.length) return false;
 
-  async #restore(position) {
-    const generation = this.#generation;
-    const current = await snapshot(this.#blocks);
+    let generation = this.#generation;
+    let { state } = await snapshot(this.#blocks);
     if (generation !== this.#generation) return false;
 
-    // Never replay over a document edited outside the toolbar.
-    if (current !== this.#states[this.#position]) {
+    if (state !== this.#states[this.#position]) {
       this.clear();
       return false;
     }
@@ -107,6 +134,7 @@ export default class History {
 
     this.#position = position;
     this.#blocks.getBlockByIndex(0)?.dispatchChange();
+
     return true;
   }
 }

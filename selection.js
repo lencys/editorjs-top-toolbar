@@ -8,45 +8,55 @@ export const marks = {
   superscript: 'sup',
   subscript: 'sub',
   inlineCode: 'code',
-  link: 'a'
+  link: 'a',
 };
 
 const editable = '[contenteditable="true"],[contenteditable=""]';
 const formatting = Object.values(marks).join(',');
 
-/** Save native ranges before an input, menu or toolbar button takes focus. */
+/**
+ * Capture editable ranges before a toolbar button or menu takes focus.
+ * @param {HTMLElement} root Editor container.
+ * @returns {{el: Element, ranges: Range[]}|null} A caret has no selected ranges.
+ */
 export function capture(root) {
-  const selection = root.ownerDocument.getSelection();
-  if (!selection?.rangeCount || !root.contains(selection.anchorNode) ||
-      !root.contains(selection.focusNode)) return null;
+  let selection = root.ownerDocument.getSelection();
 
-  const range = selection.getRangeAt(0);
-  const el = range.startContainer.nodeType === Node.ELEMENT_NODE
-    ? range.startContainer
-    : range.startContainer.parentElement;
+  if (!selection?.rangeCount) return null;
+
+  if (!root.contains(selection.anchorNode) || !root.contains(selection.focusNode)) return null;
+
+  let range = selection.getRangeAt(0);
+  let el =
+    range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentElement;
 
   if (!el.closest('.ce-block')) return null;
-  const field = el.closest(editable);
-  const ranges = selection.isCollapsed ? [] : selectionRanges(field?.contains(range.endContainer) ? field : root);
+
+  let field = el.closest(editable);
+  let ranges = selection.isCollapsed ? [] : selectionRanges(field?.contains(range.endContainer) ? field : root);
   return { el, ranges };
 }
 
-/** A range can cross several nested marks, blocks and editable fields. */
+/**
+ * Split a selection into editable text slices across fields and nested marks.
+ * @param {Range[]} ranges Selection in document order.
+ * @returns {Array<{node: Text, start: number, end: number}>} Offsets within each text node.
+ */
 export function fragments(ranges) {
-  const result = [];
-  const seen = new Set();
+  let result = [];
+  let seen = new Set();
 
-  for (const range of ranges) {
+  for (let range of ranges) {
     if (range.collapsed || !range.commonAncestorContainer.isConnected) continue;
-    const root = range.commonAncestorContainer;
-    const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let root = range.commonAncestorContainer;
+    let walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     let node = root.nodeType === Node.TEXT_NODE ? root : walker.nextNode();
 
     for (; node; node = walker.nextNode()) {
       if (seen.has(node) || !node.parentElement?.isContentEditable || !range.intersectsNode(node)) continue;
 
-      const start = node === range.startContainer ? range.startOffset : 0;
-      const end = node === range.endContainer ? range.endOffset : node.length;
+      let start = node === range.startContainer ? range.startOffset : 0;
+      let end = node === range.endContainer ? range.endOffset : node.length;
       if (start >= end) continue;
 
       seen.add(node);
@@ -57,91 +67,138 @@ export function fragments(ranges) {
   return result;
 }
 
+/**
+ * Find an inline ancestor without crossing the editable field boundary.
+ * @param {Text} node Selected text.
+ * @param {Function} matches Predicate for the desired mark.
+ * @returns {Element|null} Innermost matching element.
+ */
 function ancestor(node, matches) {
-  for (let el = node.parentElement; el?.isContentEditable && !el.hasAttribute('contenteditable'); el = el.parentElement) {
+  for (
+    let el = node.parentElement;
+    el?.isContentEditable && !el.hasAttribute('contenteditable');
+    el = el.parentElement
+  ) {
     if (matches(el)) return el;
   }
   return null;
 }
 
-function marked({ node }, selector) {
-  return Boolean(ancestor(node, el => el.matches(selector)));
-}
-
+/**
+ * Compute toggle state for the whole selection, including mixed formatting.
+ * @param {object[]} parts Text slices from fragments().
+ * @returns {Record<string, boolean>} Active toolbar controls.
+ */
 export function markState(parts) {
-  const state = {};
-  for (const [key, selector] of Object.entries(marks)) {
-    state[key] = parts.length > 0 && parts.every(part => marked(part, selector));
+  let state = {};
+  for (let [key, selector] of Object.entries(marks)) {
+    state[key] = parts.length > 0 && parts.every(({ node }) => ancestor(node, (el) => el.matches(selector)));
   }
+
   state.colorPalette = parts.some(({ node }) => ancestor(node, readMark));
   return state;
 }
 
-/** Isolate one leaf in its own branch so both unselected edges keep their formatting. */
+/**
+ * Only prefill a shared URL, but allow unlinking any links in a mixed selection.
+ * @param {Range[]} ranges Selected editable fields.
+ * @returns {{href: string, canUnlink: boolean}} Link form state.
+ */
+export function linkState(ranges) {
+  let urls = new Set(fragments(ranges).map(({ node }) => node.parentElement.closest('a')?.getAttribute('href')));
+  let [href] = urls;
+
+  return { href: urls.size === 1 && href ? href : '', canUnlink: [...urls].some(Boolean) };
+}
+
+/**
+ * Split the enclosing branch so that unselected siblings retain their marks.
+ * @param {Text} node Isolated text to unwrap.
+ * @param {Function} matches Predicate for marks to remove.
+ * @returns {void}
+ */
 function unwrap(node, matches) {
   let mark;
+
   while ((mark = ancestor(node, matches))) {
     for (let child = node; child !== mark; child = child.parentElement) {
-      const parent = child.parentElement;
+      let parent = child.parentElement;
+
       if (child.previousSibling) {
-        const before = parent.cloneNode(false);
+        let before = parent.cloneNode(false);
         while (parent.firstChild !== child) before.append(parent.firstChild);
         parent.before(before);
       }
 
       if (child.nextSibling) {
-        const after = parent.cloneNode(false);
+        let after = parent.cloneNode(false);
         while (child.nextSibling) after.append(child.nextSibling);
         parent.after(after);
       }
     }
+
     mark.replaceWith(...mark.childNodes);
   }
 }
 
+/**
+ * Accept the same absolute URL schemes from the popup and the public API.
+ * @param {string} value Link destination.
+ * @returns {boolean} Whether the URL is allowed.
+ */
 export function validLink(value) {
-  try {
-    return ['https:', 'http:', 'mailto:'].includes(new URL(value).protocol);
-  } catch {
-    return false;
-  }
+  return /^(https?:\/\/|mailto:)\S+$/i.test(value) && URL.canParse(value);
 }
 
-/** Toggle a mark over exactly the selected characters. A mixed selection becomes uniform. */
-export function format(ranges, key, value) {
-  const parts = fragments(ranges);
-  if (!parts.length) return;
+/**
+ * Toggle a mark on the selected characters and restore the resulting selection.
+ * @param {object[]} parts Selected text slices.
+ * @param {string} key Inline command.
+ * @param {string|null} value Link URL or null to unlink.
+ * @returns {void}
+ * @throws {TypeError} For unsupported link destinations.
+ */
+export function format(parts, key, value) {
   if (key === 'link' && value !== null && !validLink(value)) throw new TypeError('Invalid link');
 
-  const selector = marks[key];
-  const remove = key === 'link' ? value === null : selector && parts.every(part => marked(part, selector));
-  const fields = new Set();
+  let selector = marks[key];
+  let matches = (el) => el.matches(selector);
+  let remove = key === 'link' ? value === null : selector && parts.every(({ node }) => ancestor(node, matches));
+  let fields = new Set();
 
-  for (const part of parts) {
+  for (let part of parts) {
     let { node, start, end } = part;
+
     if (end < node.length) node.splitText(end);
+
     if (start) node = node.splitText(start);
+
     part.node = node;
     fields.add(node.parentElement.closest(editable));
 
     if (key === 'clearFormatting') {
-      unwrap(node, el => el.matches(formatting) || readMark(el));
+      unwrap(node, (el) => el.matches(formatting) || readMark(el));
       continue;
     }
 
-    if (key === 'link' || remove) unwrap(node, el => el.matches(selector));
-    if (remove || marked(part, selector)) continue;
-    if (key === 'subscript' || key === 'superscript') unwrap(node, el => el.matches('sup,sub'));
+    if (key === 'link' || remove) unwrap(node, matches);
 
-    const mark = node.ownerDocument.createElement(selector.split(',')[0]);
+    if (remove || ancestor(node, matches)) continue;
+
+    if (key === 'subscript' || key === 'superscript') unwrap(node, (el) => el.matches('sup,sub'));
+
+    let mark = node.ownerDocument.createElement(selector.split(',')[0]);
     if (key === 'underline') mark.className = 'cdx-underline';
-    if (key === 'link') mark.setAttribute('href', value.trim());
+
+    if (key === 'link') mark.setAttribute('href', value);
+
+    // APPEND
     node.before(mark);
     mark.append(node);
   }
 
-  const first = parts[0].node;
-  const last = parts.at(-1).node;
+  let first = parts[0].node;
+  let last = parts.at(-1).node;
   first.ownerDocument.getSelection().setBaseAndExtent(first, 0, last, last.length);
-  for (const field of fields) field.dispatchEvent(new InputEvent('input', { bubbles: true }));
+  for (let field of fields) field.dispatchEvent(new InputEvent('input', { bubbles: true }));
 }

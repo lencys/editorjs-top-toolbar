@@ -14,7 +14,9 @@ test.beforeEach(async ({ page }) => {
     return route.fulfill({ path: resolve(pathname.slice(1)) });
   });
 
-  page.on('pageerror', (error) => { throw error; });
+  page.on('pageerror', (error) => {
+    throw error;
+  });
   await page.goto('http://toolbar.test/index.html');
   await expect(control(page, 'bold')).toBeVisible();
   await paragraph(page).fill(phrase);
@@ -112,7 +114,10 @@ test('palette stays open across edits and a new selection restores the normal se
   const normal = await field.evaluate(selectedBackground);
   await control(page, 'colorPalette').click();
 
-  for (const [layer, hex] of [['textColor', '#1558bc'], ['backgroundColor', '#f8e988']]) {
+  for (const [layer, hex] of [
+    ['textColor', '#1558bc'],
+    ['backgroundColor', '#f8e988'],
+  ]) {
     const swatch = palette.locator('[data-palette="' + layer + '"] [data-color="' + hex + '"]');
     await swatch.click();
     await expect(palette).toBeVisible();
@@ -190,28 +195,32 @@ test('toolbar controls and color popup fit a narrow viewport', async ({ page }) 
   const popup = page.locator('.ett-popup');
   await expect(popup).toBeVisible();
 
-  await expect.poll(() => page.evaluate(() => {
-    const elements = document.querySelectorAll('#toolbar [data-action], .ett-popup');
-    return [...elements].every((element) => {
-      const { left, right } = element.getBoundingClientRect();
-      return left >= 0 && right <= window.innerWidth;
-    });
-  })).toBe(true);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const elements = document.querySelectorAll('#toolbar [data-action], .ett-popup');
+        return [...elements].every((element) => {
+          const { left, right } = element.getBoundingClientRect();
+          return left >= 0 && right <= window.innerWidth;
+        });
+      }),
+    )
+    .toBe(true);
 });
-
 
 test('real mouse drag formats only selected characters across two blocks', async ({ page }) => {
   const first = paragraph(page);
   const second = paragraph(page, 1);
   await second.fill('Sun goes down');
 
-  const point = (field, offset) => field.evaluate((el, index) => {
-    const range = document.createRange();
-    range.setStart(el.firstChild, index);
-    range.collapse(true);
-    const rect = range.getBoundingClientRect();
-    return { x: rect.x, y: rect.y + rect.height / 2 };
-  }, offset);
+  const point = (field, offset) =>
+    field.evaluate((el, index) => {
+      const range = document.createRange();
+      range.setStart(el.firstChild, index);
+      range.collapse(true);
+      const rect = range.getBoundingClientRect();
+      return { x: rect.x, y: rect.y + rect.height / 2 };
+    }, offset);
 
   const start = await point(first, 6);
   const end = await point(second, 8);
@@ -250,7 +259,7 @@ test('markup and alignment survive heading and list conversions and save', async
 
   await page.locator('#json summary').click();
   await expect(page.locator('#output')).toContainText('star');
-  const saved = JSON.parse(await page.locator('#output').textContent()).blocks.find(item => item.id === id);
+  const saved = JSON.parse(await page.locator('#output').textContent()).blocks.find((item) => item.id === id);
   expect(saved.tunes.alignment.alignment).toBe('center');
   expect(saved.data.text).toContain('#1558bc');
   expect(saved.data.text).toContain('<b>');
