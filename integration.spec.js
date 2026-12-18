@@ -82,16 +82,21 @@ test('two bare editors expose only registered tools and keep selections separate
   expect(texts).toEqual(['north', '<b>south</b>']);
 });
 
-test('read-only mode hides the toolbar and rejects direct commands until editing resumes', async ({ page }) => {
+test('SEL-05 read-only mode hides the toolbar and rejects item commands until editing resumes', async ({ page }) => {
   await page.evaluate(async () => {
     window.first = await start('north', {
-      items: [['append']],
-      labels: { toolbar: 'Actions', append: 'Add paragraph' },
-      commands: {
-        append({ editor: { blocks }, value = 'New' }) {
-          return blocks.insert('paragraph', { text: value }, undefined, blocks.getBlocksCount());
-        },
-      },
+      items: [
+        [
+          {
+            key: 'append',
+            label: 'Add paragraph',
+            command({ editor: { blocks }, value = 'New' }) {
+              return blocks.insert('paragraph', { text: value }, undefined, blocks.getBlocksCount());
+            },
+          },
+        ],
+      ],
+      labels: { toolbar: 'Actions' },
     });
   });
   const bar = page.getByRole('toolbar', { name: 'Actions' });
@@ -354,4 +359,71 @@ test('SEL-04 a history-only toolbar requests icons for its two buttons only', as
   expect(requested).toEqual(['undo', 'redo']);
   await expect(page.locator('#north-bar .ett-button svg')).toHaveCount(2);
   await expect(page.locator('#north-bar .ett-button')).toHaveCount(2);
+});
+
+test('SEL-05 an item command receives the selection and works with undo, redo and run', async ({ page }) => {
+  await page.evaluate(async () => {
+    window.calls = [];
+    let append = Object.freeze({
+      key: 'append',
+      label: 'Add paragraph',
+      async command({ editor, toolbar, ranges, block, value }) {
+        calls.push({ text: ranges.map(String).join(''), type: block?.name, owner: toolbar.editor === editor });
+        let blocks = editor.blocks;
+        return blocks.insert('paragraph', { text: value ?? 'New' }, undefined, blocks.getBlocksCount());
+      },
+    });
+    window.first = await start('north', { items: [['bold', 'italic'], [append], ['undo', 'redo']] });
+  });
+
+  await select(page, 'north');
+  const bar = page.locator('#north-bar');
+  const append = bar.getByRole('button', { name: 'Add paragraph' });
+  const paragraphs = page.locator('#north .ce-paragraph');
+  await expect(append).toHaveText('Add paragraph');
+  await append.click();
+  await expect(paragraphs).toHaveText(['north', 'New']);
+  expect(await page.evaluate(() => calls)).toEqual([{ text: 'north', type: 'paragraph', owner: true }]);
+  await bar.getByRole('button', { name: 'Undo' }).click();
+  await expect(paragraphs).toHaveText(['north']);
+  await bar.getByRole('button', { name: 'Redo' }).click();
+  await expect(paragraphs).toHaveText(['north', 'New']);
+  await expect(bar.getByRole('button', { name: 'Undo' })).toBeEnabled();
+  expect(await page.evaluate(() => first.toolbar.run('append', 'From API'))).toBe(true);
+  await expect(paragraphs).toHaveText(['north', 'New', 'From API']);
+  expect(await page.evaluate(() => calls.length)).toBe(2);
+});
+
+test('SEL-05 replacing a menu with a command skips the popup and preserves translations', async ({ page }) => {
+  await page.evaluate(async () => {
+    window.calls = 0;
+    window.first = await start('north', {
+      labels: { toolbar: 'Nástroje', bold: 'Tučné' },
+      items: [
+        [
+          'bold',
+          {
+            key: 'link',
+            label: 'Vlastná akcia',
+            command() {
+              window.calls++;
+            },
+          },
+        ],
+      ],
+    });
+    window.second = await start('south', { items: [['link']] });
+  });
+
+  const bar = page.getByRole('toolbar', { name: 'Nástroje' });
+  await expect(bar.getByRole('button', { name: 'Tučné' })).toBeVisible();
+  const custom = bar.getByRole('button', { name: 'Vlastná akcia' });
+  await expect(custom).not.toHaveAttribute('aria-haspopup', 'dialog');
+  await custom.click();
+  await expect.poll(() => page.evaluate(() => calls)).toBe(1);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  await select(page, 'south');
+  await page.locator('#south-bar').getByRole('button', { name: 'Link' }).click();
+  await expect(page.getByRole('dialog', { name: 'Link' })).toBeVisible();
 });

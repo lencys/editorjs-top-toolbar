@@ -85,8 +85,8 @@ export function menus(tools) {
  * @returns {object[][]} Nonempty groups in the requested order.
  */
 export function groupsFor(toolbar, items) {
-  let { tools, commands, menus } = toolbar;
-  let available = new Set(['clearFormatting', 'undo', 'redo', ...Object.keys(commands), ...menus.insert]);
+  let { tools, itemCommands, menus } = toolbar;
+  let available = new Set(['clearFormatting', 'undo', 'redo', ...itemCommands.keys(), ...menus.insert]);
 
   if (tools.has('header')) available.add('textStyle');
 
@@ -123,7 +123,7 @@ export function groupsFor(toolbar, items) {
  * @returns {Record<string, boolean>} Commands applicable to this selection.
  */
 export function enabledControls({ toolbar, block, selected, parts }) {
-  let { tools, commands, history } = toolbar;
+  let { tools, itemCommands, history } = toolbar;
   let isText = block?.name === 'paragraph' || block?.name === 'header';
   let supportsListsAndAlignment = isText || block?.name === 'list';
   let enabled = {
@@ -141,7 +141,7 @@ export function enabledControls({ toolbar, block, selected, parts }) {
 
   for (let key of Object.keys(lists)) enabled[key] = tools.has('list') && supportsListsAndAlignment;
   for (let key of insertions) enabled[key] = tools.has(key);
-  for (let key of Object.keys(commands)) enabled[key] = true;
+  for (let key of itemCommands.keys()) enabled[key] = true;
 
   return enabled;
 }
@@ -267,7 +267,8 @@ async function editBlock(key, value, context, saved) {
 export async function execute(key, value, context, saved) {
   let { editor, toolbar, block, ranges, parts } = context;
 
-  if (Object.hasOwn(toolbar.commands, key)) return toolbar.commands[key]({ toolbar, editor, block, ranges, value });
+  let command = toolbar.itemCommands.get(key);
+  if (command) return command({ toolbar, editor, block, ranges, value });
 
   if (key === 'textColor' || key === 'backgroundColor') return applyColor(ranges, key, value);
 

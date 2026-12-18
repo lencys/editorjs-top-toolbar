@@ -103,7 +103,24 @@ async function startDemo() {
         'clearFormatting',
       ],
       ['unorderedList', 'orderedList', 'checklist', 'alignment'],
-      ['link', 'table', 'delimiter'],
+      [
+        'link',
+        'table',
+        'delimiter',
+        {
+          key: 'append',
+          label: 'Add paragraph',
+          icon({ document }) {
+            let glyph = document.createElement('span');
+            glyph.textContent = '+¶';
+            return glyph;
+          },
+          command({ editor }) {
+            let blocks = editor.blocks;
+            return blocks.insert('paragraph', { text: '' }, undefined, blocks.getBlocksCount());
+          },
+        },
+      ],
       ['undo', 'redo'],
     ],
     createButton() {

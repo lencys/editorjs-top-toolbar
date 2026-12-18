@@ -307,3 +307,15 @@ test('SEL-04 demo combines Editor.js tool icons with button and dropdown overrid
   await page.keyboard.press('Escape');
   await expect(page.locator('.ett-popup')).toHaveCount(0);
 });
+
+test('SEL-05 the demo command appends one empty paragraph and supports undo', async ({ page }) => {
+  const blocks = page.locator('#editor .ce-block');
+  const count = await blocks.count();
+  const append = page.getByRole('button', { name: 'Add paragraph', exact: true });
+  await append.click();
+  await expect(blocks).toHaveCount(count + 1);
+  await expect(blocks.last().locator('.ce-paragraph')).toHaveText('');
+  await control(page, 'undo').click();
+  await expect(blocks).toHaveCount(count);
+  await expect(paragraph(page)).toHaveText(phrase);
+});

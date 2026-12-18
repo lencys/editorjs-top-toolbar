@@ -7,8 +7,9 @@ words, click **A** and try several text colors and highlights. Open **View Edito
 
 ## Quick start
 
-The [live demo](https://lencys.github.io/editorjs-top-toolbar/) runs the code on `main`. To use the new
-[button and dropdown hooks](#custom-buttons-icons-and-dropdowns) before the next npm release, install this branch.
+The [live demo](https://lencys.github.io/editorjs-top-toolbar/) runs the code on `main`. To try
+[item commands](#custom-actions-and-controls) and [button and dropdown hooks](#custom-buttons-icons-and-dropdowns)
+before the next npm release, install this branch.
 
 ```sh
 npm install @editorjs/editorjs github:lencys/editorjs-top-toolbar#main
@@ -190,7 +191,8 @@ use the [external dropdown API](#external-dropdowns).
 
 - `holder` accepts a DOM element or its ID. Set `root` to identify the editor container explicitly.
 - Set `sticky: false` for normal document flow or use `--ett-top` on the holder to offset a sticky header.
-- `labels` overrides button names and menu text. `paletteLabels` goes to the color palette.
+- `labels` is optional. Use it for shared translations such as `toolbar`, `header1`, `apply`, `unlink` and `invalidLink`.
+  Set `label` on the item for an individual button. `paletteLabels` goes to the color palette.
 - `historyLimit` defaults to 30 toolbar commands per editor. History stores block snapshots in memory. Typing clears
   this history and uses browser undo. If the host manages undo, set `historyLimit: 0` and omit the history controls.
 - Use arrow keys, Home and End inside the toolbar. Escape closes a popup. Ctrl or Cmd with B, I or U formats selected
@@ -217,23 +219,41 @@ text nodes. Ranges belong to a single editor.
 
 ## Custom actions and controls
 
-Add a command under the same key in `items`, `labels` and `commands`. The handler receives `editor`, `toolbar`,
-`block`, `ranges` and an optional `value`. Return a promise for an asynchronous edit.
+Define the button and its `command` together in `items`. For example, select **+¶** in the
+[live demo](https://lencys.github.io/editorjs-top-toolbar/) to add a paragraph at the end of the document.
+This example works with a plain Editor.js instance and needs no separate translation or callback map.
 
 ```js
 let toolbar = new EditorToolbar({
   editor,
   holder: 'toolbar',
-  items: [['bold', 'italic'], ['append']],
-  labels: { append: 'Add paragraph' },
-  commands: {
-    append({ editor }) {
-      let blocks = editor.blocks;
-      return blocks.insert('paragraph', { text: '' }, undefined, blocks.getBlocksCount());
-    },
-  },
+  items: [
+    ['bold', 'italic'],
+    [
+      {
+        key: 'append',
+        label: 'Add paragraph',
+        command({ editor, value = '' }) {
+          let blocks = editor.blocks;
+          return blocks.insert('paragraph', { text: value }, undefined, blocks.getBlocksCount());
+        },
+      },
+    ],
+    ['undo', 'redo'],
+  ],
 });
 ```
+
+- Each `command` receives `{ editor, toolbar, block, ranges, value }`. A click supplies no value. Use
+  `await toolbar.run('append', 'New paragraph')` to supply one from application code.
+- A command can run without a text selection. Check `ranges` if your action needs selected text. Return a
+  promise for asynchronous edits. The toolbar handles read-only mode and records the edit as one undo step.
+- Define one command per key. A command on a built-in key replaces its action, including any popup,
+  for this toolbar instance. Omit `command` to change presentation only.
+- **Migrating from 0.1.1** — Move each handler from the removed top-level `commands` option to its item's
+  `command` property. A string such as `'bold'` still uses the built-in action.
+
+### Custom renderer
 
 To replace the [default renderer](https://github.com/lencys/editorjs-top-toolbar/blob/main/renderer.js), pass a
 `renderer` object implementing these methods. A replacement renderer manages its own buttons and icons.

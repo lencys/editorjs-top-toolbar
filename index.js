@@ -91,7 +91,6 @@ export default class EditorToolbar {
     root,
     items = defaultItems,
     sticky = true,
-    commands = {},
     labels: translations = {},
     paletteLabels,
     createIcon,
@@ -124,12 +123,25 @@ export default class EditorToolbar {
     if (attached.has(editor)) throw new Error('This editor already has a top toolbar.');
 
     this.renderer = renderer;
-    this.commands = commands;
+    this.itemCommands = new Map();
+
+    for (let item of items.flat()) {
+      if (typeof item === 'string' || item.command === undefined) continue;
+
+      let { key, command } = item;
+      if (typeof key !== 'string' || !key || typeof command !== 'function') {
+        throw new TypeError('A custom action requires a key and a command function.');
+      }
+      if (this.itemCommands.has(key)) throw new Error('Duplicate toolbar command: ' + key);
+
+      this.itemCommands.set(key, command);
+    }
+
     this.labels = { ...labels, ...translations };
     this.tools = new Map(editor.tools.getBlockTools().map((tool) => [tool.name, tool]));
     this.menus = menus(this.tools);
     this.panelKeys = new Set(
-      [...Object.keys(this.menus), 'link', 'colorPalette'].filter((key) => !Object.hasOwn(commands, key)),
+      [...Object.keys(this.menus), 'link', 'colorPalette'].filter((key) => !this.itemCommands.has(key)),
     );
     this.history = new History(editor, historyLimit);
     this.listeners = new AbortController();
@@ -362,7 +374,7 @@ export default class EditorToolbar {
 
     if (ranges.some((range) => range.collapsed || !this.root.contains(range.commonAncestorContainer))) return false;
 
-    let custom = Object.hasOwn(this.commands, key);
+    let custom = this.itemCommands.has(key);
 
     if (!custom && Object.hasOwn(this.menus, key)) {
       if (!this.menus[key].includes(value)) return false;
@@ -371,7 +383,7 @@ export default class EditorToolbar {
     }
 
     let context = this.context(ranges);
-    let control = key === 'textColor' || key === 'backgroundColor' ? 'colorPalette' : key;
+    let control = !custom && (key === 'textColor' || key === 'backgroundColor') ? 'colorPalette' : key;
     let enabled = enabledControls(context);
 
     if (!Object.hasOwn(enabled, control) || !enabled[control] || (!custom && key === 'colorPalette')) return false;
