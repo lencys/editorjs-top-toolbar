@@ -47,3 +47,22 @@
 The correct root works and the second editor remains unchanged.
 
 **Cleanup** — Close the isolated page.
+
+## SEL-04 · Customize controls while keeping keyboard and selection behavior
+
+**Goal** — Let a host supply individual buttons, icons and dropdowns without duplicating editor commands.
+
+**Prerequisites** — An isolated editor with string and object items, global factories and per-item overrides.
+
+**Steps**
+
+1. Select the paragraph and use a custom Italic button. Check the selection and pressed state.
+2. Open Link using the keyboard. Dismiss it with Escape, reopen it and apply a URL.
+3. Destroy the toolbar and verify that detached controls are inert. Mount a second toolbar with only Undo and Redo.
+4. In the demo, compare the custom Italic icon with the tool icons and open the text style menu.
+
+**Expected result** — Only requested, available controls invoke factories. Per-item options win over global options.
+Each action runs once on the selected text. Escape restores focus. Closing and tearing down remove the panels.
+The demo exposes the active text style and distinct list icons.
+
+**Cleanup** — Close the isolated pages. No data leaves the editor.
