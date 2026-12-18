@@ -66,3 +66,21 @@ Each action runs once on the selected text. Escape restores focus. Closing and t
 The demo exposes the active text style and distinct list icons.
 
 **Cleanup** — Close the isolated pages. No data leaves the editor.
+
+## SEL-05 · Run a command declared on a toolbar item
+
+**Goal** — Define and run an action from a single item while retaining localization, undo and editor isolation.
+
+**Prerequisites** — An isolated editor with an Add paragraph item and the demo with its custom append action.
+
+**Steps**
+
+1. Select the paragraph and run the item's command. Inspect the selection passed to the handler and the inserted block.
+2. Undo and redo the insertion. Run the same command by key with a different value and switch to read-only mode.
+3. Override a menu key with an item command. Verify that only this command runs and that other toolbar translations remain active.
+4. In the demo, choose Add paragraph and undo the new empty paragraph.
+
+**Expected result** — The action needs no separate label or command map. Each activation runs once, makes one undoable edit
+and respects read-only mode. Overriding a menu bypasses its popup. No shared configuration is mutated.
+
+**Cleanup** — Close the isolated pages. All changes are in memory.
