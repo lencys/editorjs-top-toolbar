@@ -277,3 +277,33 @@ test('extra formatting and inserting a table work with keyboard undo and redo', 
   await paragraph(page).press('Control+Shift+z');
   await expect(page.locator('#editor .tc-cell')).toHaveCount(4);
 });
+
+test('SEL-04 demo combines Editor.js tool icons with button and dropdown overrides', async ({ page }) => {
+  await select(page);
+  const italic = control(page, 'italic');
+  await expect(italic).toHaveClass(/demo-command/);
+  await expect(italic.locator('i')).toHaveText('I');
+  await expect(italic.locator('.ett-caption')).toHaveText('Italic');
+
+  for (let key of ['bold', 'underline', 'link', 'table', 'delimiter', 'orderedList', 'unorderedList', 'checklist']) {
+    await expect(control(page, key).locator('svg')).toHaveAttribute('viewBox', '0 0 24 24');
+  }
+
+  const paths = await page
+    .locator('[data-action$="List"] svg, [data-action="checklist"] svg')
+    .evaluateAll((icons) => icons.map((icon) => icon.innerHTML));
+  expect(new Set(paths).size).toBe(3);
+
+  await control(page, 'textStyle').click();
+  const menu = page.locator('section.demo-styles');
+  await expect(menu.locator('strong')).toHaveText('Text style');
+  await expect(menu.locator('[data-value="paragraph"]')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(control(page, 'textStyle')).toBeFocused();
+
+  await control(page, 'alignment').click();
+  await expect(page.locator('.demo-panel[data-popup="alignment"]')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.ett-popup')).toHaveCount(0);
+});

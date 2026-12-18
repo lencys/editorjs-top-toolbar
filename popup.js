@@ -10,12 +10,13 @@ export default class Popup {
    * Keep menu presentation separate from document edits.
    * @param {object} options Labels, editor root and selection callbacks.
    */
-  constructor({ labels, onSelect, getRanges, root, paletteLabels }) {
+  constructor({ labels, onSelect, getRanges, root, paletteLabels, createDropdown }) {
     this.labels = labels;
     this.onSelect = onSelect;
     this.getRanges = getRanges;
     this.root = root;
     this.paletteLabels = paletteLabels;
+    this.createDropdown = createDropdown;
     this.element = null;
   }
 
@@ -26,7 +27,7 @@ export default class Popup {
    * @param {object} options Available choices, active marks or link state.
    * @returns {void}
    */
-  show(key, button, { choices, pressed, link }) {
+  show(key, button, { choices, pressed, link, item }) {
     let toggle = this.button === button;
     this.close();
 
@@ -34,16 +35,26 @@ export default class Popup {
 
     let doc = button.ownerDocument;
     let view = doc.defaultView;
-    let panel = doc.createElement('div');
-    panel.className = 'ett-popup';
+    let label = item?.label ?? this.labels[key];
+    let createDropdown = item?.createDropdown ?? this.createDropdown;
+    let panel = createDropdown?.({ key, label, button, document: doc }) ?? doc.createElement('div');
+
+    if (!(panel instanceof view.HTMLElement) || panel.isConnected) {
+      throw new TypeError('createDropdown must return a detached HTML element.');
+    }
+
+    panel.classList.add('ett-popup');
     panel.id = 'ett-popup-' + ++nextId;
     panel.dataset.popup = key;
     panel.setAttribute('role', 'dialog');
-    panel.setAttribute('aria-label', this.labels[key]);
+    panel.setAttribute('aria-label', label);
 
     button.setAttribute('aria-haspopup', 'dialog');
     button.setAttribute('aria-controls', panel.id);
     button.setAttribute('aria-expanded', 'true');
+
+    this.listeners = new view.AbortController();
+    let { signal } = this.listeners;
 
     if (key === 'colorPalette') {
       this.buildPalette(panel);
@@ -53,8 +64,6 @@ export default class Popup {
       this.buildChoices(panel, key, choices, pressed);
     }
 
-    this.listeners = new view.AbortController();
-    let { signal } = this.listeners;
     let reposition = () => this.position();
     let dismiss = (event) => {
       let path = event.composedPath();
@@ -70,17 +79,21 @@ export default class Popup {
       }
     };
 
-    panel.addEventListener('keydown', (event) => {
-      event.stopPropagation();
-      if (event.key !== 'Tab') return;
+    panel.addEventListener(
+      'keydown',
+      (event) => {
+        event.stopPropagation();
+        if (event.key !== 'Tab') return;
 
-      // Resume the document's tab order at the anchor when leaving the portal.
-      let stops = panel.querySelectorAll('input, button:enabled:not([tabindex="-1"])');
-      if (event.target === stops[event.shiftKey ? 0 : stops.length - 1]) {
-        this.close();
-        button.focus({ preventScroll: true });
-      }
-    });
+        // Resume the document's tab order at the anchor when leaving the portal.
+        let stops = panel.querySelectorAll('input, button:enabled:not([tabindex="-1"])');
+        if (event.target === stops[event.shiftKey ? 0 : stops.length - 1]) {
+          this.close();
+          button.focus({ preventScroll: true });
+        }
+      },
+      { signal },
+    );
     doc.addEventListener('pointerdown', dismiss, { capture: true, signal });
     doc.addEventListener('keydown', escape, { capture: true, signal });
     view.addEventListener('resize', reposition, { signal });
@@ -191,9 +204,13 @@ export default class Popup {
       return htmlButton;
     });
 
-    panel.addEventListener('keydown', (event) => {
-      navigate(event, buttons, 'ArrowUp', 'ArrowDown');
-    });
+    panel.addEventListener(
+      'keydown',
+      (event) => {
+        navigate(event, buttons, 'ArrowUp', 'ArrowDown');
+      },
+      { signal: this.listeners.signal },
+    );
 
     // APPEND
     panel.append(...buttons);
@@ -268,6 +285,7 @@ export default class Popup {
     this.button.removeAttribute('aria-controls');
     this.button = null;
     this.element.remove();
+    this.element.replaceChildren();
     this.element = null;
   }
 }

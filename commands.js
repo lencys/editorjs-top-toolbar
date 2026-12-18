@@ -47,7 +47,7 @@ export const defaultItems = [
   ['undo', 'redo'],
 ];
 
-const lists = { unorderedList: 'unordered', orderedList: 'ordered', checklist: 'checklist' };
+export const lists = { unorderedList: 'unordered', orderedList: 'ordered', checklist: 'checklist' };
 const extra = ['strikethrough', 'inlineCode', 'superscript', 'subscript'];
 const insertions = ['table', 'delimiter'];
 const inline = {
@@ -81,8 +81,8 @@ export function menus(tools) {
 /**
  * Omit controls unavailable on every block, retaining host commands.
  * @param {object} toolbar Editor toolbar instance.
- * @param {string[][]} items Requested groups.
- * @returns {string[][]} Nonempty groups in the requested order.
+ * @param {(string|object)[][]} items Grouped keys and control overrides.
+ * @returns {object[][]} Nonempty groups in the requested order.
  */
 export function groupsFor(toolbar, items) {
   let { tools, commands, menus } = toolbar;
@@ -102,7 +102,19 @@ export function groupsFor(toolbar, items) {
     }
   }
 
-  return items.map((group) => group.filter((key) => available.has(key))).filter((group) => group.length);
+  return items
+    .map((group) =>
+      group
+        .map((item) => (typeof item === 'string' ? { key: item } : item))
+        .filter(({ key }) => available.has(key))
+        .map((item) => ({
+          ...item,
+          label: item.label ?? toolbar.labels[item.key] ?? item.key,
+          showLabel: item.showLabel ?? item.key === 'textStyle',
+          hasPopup: toolbar.panelKeys.has(item.key),
+        })),
+    )
+    .filter((group) => group.length);
 }
 
 /**

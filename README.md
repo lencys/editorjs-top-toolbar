@@ -7,6 +7,15 @@ words, click **A** and try several text colors and highlights. Open **View Edito
 
 ## Quick start
 
+The [live demo](https://lencys.github.io/editorjs-top-toolbar/) runs the code on `main`. To use the new
+[button and dropdown hooks](#custom-buttons-icons-and-dropdowns) before the next npm release, install this branch.
+
+```sh
+npm install @editorjs/editorjs github:lencys/editorjs-top-toolbar#main
+```
+
+For the published version, use the registry package. Version 0.1.1 supports string items and custom renderers.
+
 ```sh
 npm install @editorjs/editorjs editorjs-top-toolbar
 ```
@@ -93,6 +102,90 @@ Each row represents one button group. Pass `items` to choose or reorder groups, 
 Use `strikethrough`, `inlineCode`, `superscript` and `subscript` as individual buttons or group them under
 `moreFormatting`. Use `insert` to group the table and divider controls.
 
+## Custom buttons, icons and dropdowns
+
+Use a string to keep the default control. To customize one button, replace that string with an object containing
+the same `key`. The command, selection handling, shortcuts and history stay with the toolbar. Try **Italic** and
+the first dropdown in the [live demo](https://lencys.github.io/editorjs-top-toolbar/) or read its
+[complete configuration](https://github.com/lencys/editorjs-top-toolbar/blob/main/demo.js).
+
+```js
+// Use this instead of the Quick start constructor, after editor.isReady.
+let toolbar = new EditorToolbar({
+  editor,
+  holder: 'toolbar',
+  items: [
+    [
+      'bold',
+      {
+        key: 'italic',
+        label: 'Kurzíva',
+        showLabel: true,
+        icon({ document }) {
+          let glyph = document.createElement('i');
+          glyph.textContent = 'I';
+          return glyph;
+        },
+      },
+    ],
+    ['link'],
+    ['undo', 'redo'],
+  ],
+  createButton({ document }) {
+    let button = document.createElement('button');
+    button.className = 'my-command';
+    return button;
+  },
+  createDropdown({ document, label }) {
+    let panel = document.createElement('section');
+    let heading = document.createElement('strong');
+    heading.textContent = label;
+    panel.append(heading);
+    return panel;
+  },
+});
+```
+
+### How the hooks work
+
+| Hook | What it receives | What to return |
+| --- | --- | --- |
+| `createIcon` or item `icon` | `{ key, label, showLabel, document }` | A fresh SVG or HTML element. Return `undefined` to continue icon lookup. |
+| `createButton` | `{ key, label, showLabel, icon, document }` | A detached HTML element. Leave it empty for automatic content or supply its children yourself. |
+| `createDropdown` | `{ key, label, button, document }` | A fresh, detached panel for each opening. The toolbar appends its choices, link form or color palette. |
+| `updateButton(button, state)` | The existing element and `{ key, label, active, disabled, textStyle }` | No return value. Use this to reflect command state in a component-specific attribute. |
+
+- A control's `label` overrides `labels[key]` for its tooltip and accessible name. `showLabel` defaults to true for
+  `textStyle` and false for the other controls. Text style shows the current paragraph or heading.
+- For `createButton`, `createDropdown` and `updateButton`, an item hook takes precedence over the toolbar hook.
+  For example, `{ key: 'link', createDropdown: createLinkPanel }` customizes only Link.
+- Icon lookup stops at the first result from the item's `icon`, the global `createIcon`, the registered Editor.js tool
+  or a built-in toolbar glyph. A button without an icon displays its label. Each list icon follows the tool's list style.
+- Only supported items in `items` create controls. With `items: [['undo', 'redo']]`, only those two buttons request
+  icons. This limits DOM work at runtime. The JavaScript bundle can still include the toolbar's own glyphs and commands.
+
+### Use a custom element
+
+A host can supply a [WJ Elements](https://elements.webjet.sk/) button after registering it in the application.
+For example, set this factory on the toolbar or on a single item. A populated button owns all its visible content,
+including any menu indicator. The toolbar sets its accessible name, handles activation and updates disabled and
+pressed states. Use a single focusable control.
+
+```js
+function createButton({ document, label, icon, showLabel }) {
+  let button = document.createElement('wje-button');
+  button.setAttribute('variant', 'text');
+  if (icon) button.append(icon);
+  if (showLabel || !icon) button.append(label);
+  return button;
+}
+```
+
+`createDropdown` supplies the panel for `textStyle`, `moreFormatting`, `alignment`, `insert`, `link` and `colorPalette`.
+The toolbar attaches the panel to the document body, positions it by the trigger, manages focus and removes it on
+close. Escape returns focus to the trigger. If your component manages its own trigger, positioning and open state,
+use the [external dropdown API](#external-dropdowns).
+
 ## Options and lifecycle
 
 - `holder` accepts a DOM element or its ID. Set `root` to identify the editor container explicitly.
@@ -143,11 +236,12 @@ let toolbar = new EditorToolbar({
 ```
 
 To replace the [default renderer](https://github.com/lencys/editorjs-top-toolbar/blob/main/renderer.js), pass a
-`renderer` object implementing these methods.
+`renderer` object implementing these methods. A replacement renderer manages its own buttons and icons.
+`groups` contains the original string keys. `items` contains the resolved objects in the same order.
 
 | Method | Contract |
 | --- | --- |
-| `mount({ holder, groups, labels, sticky, menuKeys, onAction })` | Create the controls. Preserve selection on mousedown. Call `onAction(key, buttonElement)` for built-in actions and popups. |
+| `mount({ holder, groups, items, labels, sticky, menuKeys, onAction })` | Create the controls. Preserve selection on mousedown. Call `onAction(key, buttonElement, item)` for built-in actions and popups. The optional third argument passes per-item dropdown settings. |
 | `update({ hidden, textStyle, enabled, pressed })` | Update the controls in place. The two state maps use command keys. |
 | `destroy()` | Remove the controls and their listeners. |
 

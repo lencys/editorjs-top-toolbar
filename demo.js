@@ -40,7 +40,7 @@ let sample = [
 ];
 
 /**
- * Mounts the default toolbar once the sample blocks are ready.
+ * Demonstrate toolbar-wide factories and overrides on individual controls.
  * @returns {Promise<void>} Resolves after the first preview update.
  */
 async function startDemo() {
@@ -68,7 +68,55 @@ async function startDemo() {
   });
 
   await editor.isReady;
-  new EditorToolbar({ editor, holder: 'toolbar' });
+  new EditorToolbar({
+    editor,
+    holder: 'toolbar',
+    items: [
+      [
+        {
+          key: 'textStyle',
+          createDropdown({ label }) {
+            let panel = document.createElement('section');
+            panel.className = 'demo-styles';
+
+            let heading = document.createElement('strong');
+            heading.textContent = label;
+            panel.append(heading);
+            return panel;
+          },
+        },
+      ],
+      [
+        'bold',
+        {
+          key: 'italic',
+          showLabel: true,
+          icon() {
+            let glyph = document.createElement('i');
+            glyph.textContent = 'I';
+            return glyph;
+          },
+        },
+        'underline',
+        'moreFormatting',
+        'colorPalette',
+        'clearFormatting',
+      ],
+      ['unorderedList', 'orderedList', 'checklist', 'alignment'],
+      ['link', 'table', 'delimiter'],
+      ['undo', 'redo'],
+    ],
+    createButton() {
+      let button = document.createElement('button');
+      button.className = 'demo-command';
+      return button;
+    },
+    createDropdown() {
+      let panel = document.createElement('div');
+      panel.className = 'demo-panel';
+      return panel;
+    },
+  });
 
   json.addEventListener('toggle', updatePreview);
   document.querySelector('#reset').addEventListener('click', () => {

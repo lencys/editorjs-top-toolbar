@@ -94,6 +94,10 @@ export default class EditorToolbar {
     commands = {},
     labels: translations = {},
     paletteLabels,
+    createIcon,
+    createButton,
+    createDropdown,
+    updateButton,
     renderer = new DefaultRenderer(),
     historyLimit,
     hideInlineToolbar = true,
@@ -124,26 +128,36 @@ export default class EditorToolbar {
     this.labels = { ...labels, ...translations };
     this.tools = new Map(editor.tools.getBlockTools().map((tool) => [tool.name, tool]));
     this.menus = menus(this.tools);
+    this.panelKeys = new Set(
+      [...Object.keys(this.menus), 'link', 'colorPalette'].filter((key) => !Object.hasOwn(commands, key)),
+    );
     this.history = new History(editor, historyLimit);
     this.listeners = new AbortController();
     this.popup = new Popup({
       root: this.root,
       labels: this.labels,
       paletteLabels,
+      createDropdown,
       getRanges: () => this.getRanges(),
       onSelect: (key, value, ranges) => this.run(key, value, ranges),
     });
 
-    let groups = groupsFor(this, items);
+    let controls = groupsFor(this, items);
+    let groups = controls.map((group) => group.map((item) => item.key));
     this.keys = new Set(groups.flat());
 
     renderer.mount({
       holder: this.holder,
       sticky,
       groups,
-      menuKeys: Object.keys(this.menus).filter((key) => !Object.hasOwn(commands, key)),
+      items: controls,
+      tools: this.tools,
+      createIcon,
+      createButton,
+      updateButton,
+      menuKeys: Object.keys(this.menus).filter((key) => this.panelKeys.has(key)),
       labels: this.labels,
-      onAction: (key, button) => this.activate(key, button),
+      onAction: (key, button, item) => this.activate(key, button, item),
     });
 
     this.hideInlineToolbar = hideInlineToolbar && !this.root.classList.contains('ett-editor');
@@ -283,19 +297,18 @@ export default class EditorToolbar {
    * Open a built-in panel or execute a button command directly.
    * @param {string} key Control identifier.
    * @param {HTMLElement} button Anchor supplied by the renderer.
+   * @param {object} [item] Options for this particular button.
    * @returns {Promise<boolean>|undefined} Result for a direct action.
    */
-  activate(key, button) {
+  activate(key, button, item) {
     if (this.destroyed || this.busy || this.state.hidden || !this.state.enabled[key]) return;
 
-    let choices = this.menus[key];
-    let hasPanel = choices || key === 'link' || key === 'colorPalette';
-
-    if (Object.hasOwn(this.commands, key) || !hasPanel) {
+    if (!this.panelKeys.has(key)) {
       this.popup.close();
       return this.run(key);
     }
 
+    let choices = this.menus[key];
     let { textStyle, pressed } = this.state;
 
     if (key === 'textStyle') {
@@ -303,7 +316,7 @@ export default class EditorToolbar {
     }
 
     let link = key === 'link' ? linkState(this.getRanges()) : undefined;
-    this.popup.show(key, button, { choices, pressed, link });
+    this.popup.show(key, button, { choices, pressed, link, item });
   }
 
   /**

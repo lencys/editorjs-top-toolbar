@@ -1,9 +1,9 @@
-import { icon } from './icons.js';
+import { icon, toolIcon } from './icons.js';
 
 /**
  * Move focus among enabled buttons with wrapping arrows, Home and End.
  * @param {KeyboardEvent} event Key pressed on a toolbar or popup button.
- * @param {HTMLButtonElement[]} buttons Controls in their visual order.
+ * @param {HTMLElement[]} buttons Controls in their visual order.
  * @param {string} previous Arrow key for the preceding button.
  * @param {string} next Arrow key for the following button.
  * @returns {void}
@@ -39,40 +39,83 @@ export function navigate(event, buttons, previous, next) {
 }
 
 /**
- * Create a toolbar control that preserves the editor selection on mouse activation.
- * @param {Document} doc Document hosting the toolbar.
- * @param {string} key Command identifier.
- * @param {string} label Localized button name.
- * @param {boolean} hasMenu Whether to display a dropdown indicator.
- * @param {Function} onAction Receives the command key and the popup anchor.
- * @returns {{button: HTMLButtonElement, caption: HTMLSpanElement|null}} Control and its optional text style caption.
+ * Let the host supply the button while the toolbar owns command execution and focus.
+ * @param {object} item Normalized options for this occurrence of a command.
+ * @param {object} options Renderer hooks and editor tools.
+ * @param {AbortSignal} signal Released on unmount.
+ * @returns {object} Control and the elements used for in-place state updates.
  */
-function createControl(doc, key, label, hasMenu, onAction) {
-  let htmlButton = doc.createElement('button');
-  htmlButton.type = 'button';
-  htmlButton.className = 'ett-button';
-  htmlButton.dataset.action = key;
-  htmlButton.title = label;
-  htmlButton.tabIndex = -1;
-  htmlButton.setAttribute('aria-label', label);
-  htmlButton.addEventListener('mousedown', (event) => {
-    event.preventDefault();
-  });
-  htmlButton.addEventListener('click', () => {
-    onAction(key, htmlButton);
-  });
+function createControl(item, options, signal) {
+  let { key, label, showLabel } = item;
+  let doc = options.holder.ownerDocument;
+  let props = { key, label, showLabel, document: doc };
+  let glyph = item.icon?.(props) ?? options.createIcon?.(props) ?? toolIcon(doc, key, options.tools) ?? icon(doc, key);
+  if (glyph && (!(glyph instanceof doc.defaultView.Element) || glyph.isConnected)) {
+    throw new TypeError('An icon factory must return a detached SVG or HTML element.');
+  }
 
-  let htmlCaption = key === 'textStyle' ? doc.createElement('span') : null;
+  if (glyph) glyph.setAttribute('aria-hidden', 'true');
 
-  let content = [icon(doc, key) ?? label];
-  if (htmlCaption) content.push(htmlCaption);
+  let createButton = item.createButton ?? options.createButton;
+  let button = createButton?.({ ...props, icon: glyph }) ?? doc.createElement('button');
 
-  if (hasMenu) content.push(icon(doc, 'chevron'));
+  if (!(button instanceof doc.defaultView.HTMLElement) || button.isConnected) {
+    throw new TypeError('createButton must return a detached HTML element.');
+  }
+
+  if (button.localName === 'button') {
+    button.type = 'button';
+  } else {
+    button.setAttribute('role', 'button');
+    button.addEventListener(
+      'keydown',
+      (event) => {
+        if (event.defaultPrevented || event.composedPath()[0] !== button) return;
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+
+        event.preventDefault();
+        if (!event.repeat && !button.disabled) button.click();
+      },
+      { signal },
+    );
+  }
+
+  button.classList.add('ett-button');
+  button.dataset.action = key;
+  button.title = label;
+  button.tabIndex = -1;
+  button.setAttribute('aria-label', label);
+  button.addEventListener('mousedown', (event) => event.preventDefault(), { signal });
+  button.addEventListener(
+    'click',
+    () => {
+      if (!button.disabled) options.onAction(key, button, item);
+    },
+    { signal },
+  );
+
+  let hasMenu = options.menuKeys.includes(key);
+  if (item.hasPopup) {
+    button.setAttribute('aria-haspopup', 'dialog');
+    button.setAttribute('aria-expanded', 'false');
+  }
+
+  let caption = null;
 
   // APPEND
-  htmlButton.append(...content);
+  if (!button.hasChildNodes()) {
+    if (glyph) button.append(glyph);
+    if (showLabel || !glyph) {
+      caption = doc.createElement('span');
+      caption.className = 'ett-caption';
+      caption.textContent = label;
+      button.append(caption);
+    }
 
-  return { button: htmlButton, caption: htmlCaption };
+    if (hasMenu) button.append(icon(doc, 'chevron'));
+  }
+
+  return { button, caption, item, updateButton: item.updateButton ?? options.updateButton };
 }
 
 /**
@@ -83,15 +126,18 @@ export default class DefaultRenderer {
    * Mount command groups alongside any existing content in the host.
    * @param {object} options Toolbar configuration.
    * @param {HTMLElement} options.holder Container outside the editable content.
-   * @param {string[][]} options.groups Ordered command keys grouped by purpose.
+   * @param {object[][]} options.items Resolved options for each control.
    * @param {Record<string, string>} options.labels Localized command and style names.
    * @param {string[]} options.menuKeys Commands that open a list of choices.
    * @param {boolean} options.sticky Pin the holder while its parent scrolls.
    * @param {Function} options.onAction Receives the command key and button.
    * @returns {void}
    */
-  mount({ holder, groups, labels, sticky, menuKeys = [], onAction }) {
+  mount(options) {
+    let { holder, items, labels, sticky } = options;
     let doc = holder.ownerDocument;
+    this.listeners = new doc.defaultView.AbortController();
+    let { signal } = this.listeners;
     let controls = [];
     let htmlGroups = [];
     let addSticky = sticky && !holder.classList.contains('ett-sticky');
@@ -100,20 +146,24 @@ export default class DefaultRenderer {
     htmlToolbar.className = 'ett-toolbar';
     htmlToolbar.setAttribute('role', 'toolbar');
     htmlToolbar.setAttribute('aria-label', labels.toolbar);
-    htmlToolbar.addEventListener('keydown', (event) => {
-      this.navigate(event);
-    });
+    htmlToolbar.addEventListener(
+      'keydown',
+      (event) => {
+        this.navigate(event);
+      },
+      { signal },
+    );
 
-    for (let keys of groups) {
+    for (let group of items) {
       let htmlGroup = doc.createElement('div');
       htmlGroup.className = 'ett-group';
 
-      let items = keys.map((key) => createControl(doc, key, labels[key] || key, menuKeys.includes(key), onAction));
-      controls.push(...items);
+      let buttons = group.map((item) => createControl(item, options, signal));
+      controls.push(...buttons);
       htmlGroups.push(htmlGroup);
 
       // APPEND
-      htmlGroup.append(...items.map((item) => item.button));
+      htmlGroup.append(...buttons.map((item) => item.button));
     }
 
     if (controls.length) controls[0].button.tabIndex = 0;
@@ -144,19 +194,23 @@ export default class DefaultRenderer {
     this.toolbar.hidden = hidden;
     let style = this.labels[textStyle] || textStyle;
 
-    for (let { button, caption } of this.controls) {
-      let key = button.dataset.action;
-      button.disabled = !enabled[key];
+    for (let { button, caption, item, updateButton } of this.controls) {
+      let { key, label } = item;
+      let disabled = !enabled[key];
+      if (button.disabled !== disabled) button.disabled = disabled;
+      button.setAttribute('aria-disabled', String(disabled));
 
       if (button.disabled) button.tabIndex = -1;
 
       if (typeof pressed[key] === 'boolean') button.setAttribute('aria-pressed', String(pressed[key]));
       else button.removeAttribute('aria-pressed');
 
-      if (caption && caption.textContent !== style) {
-        caption.textContent = style;
-        button.setAttribute('aria-label', this.labels.textStyle + ' · ' + style);
+      if (key === 'textStyle') {
+        if (caption && caption.textContent !== style) caption.textContent = style;
+        button.setAttribute('aria-label', label + ' · ' + style);
       }
+
+      updateButton?.(button, { key, label, disabled, active: pressed[key], textStyle });
     }
 
     if (this.controls.some(({ button }) => button.tabIndex === 0)) return;
@@ -170,6 +224,7 @@ export default class DefaultRenderer {
    * @returns {void}
    */
   destroy() {
+    this.listeners.abort();
     this.toolbar.remove();
     this.controls = [];
 

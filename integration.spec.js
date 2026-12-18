@@ -222,3 +222,136 @@ test('SEL-03 reject unrelated editor roots and cancel pending commands on teardo
   await expect(page.getByRole('toolbar')).toHaveCount(2);
   await expect(page.locator('.ce-paragraph b')).toHaveCount(0);
 });
+
+test('SEL-04 item hooks override toolbar factories and preserve keyboard formatting', async ({ page }) => {
+  await page.evaluate(async () => {
+    window.calls = [];
+    window.first = await start('north', {
+      items: [
+        [
+          'bold',
+          {
+            key: 'italic',
+            label: 'Kurzíva',
+            showLabel: true,
+            icon({ key }) {
+              calls.push('item icon ' + key);
+              return document.createElement('i');
+            },
+            createButton({ key }) {
+              calls.push('item button ' + key);
+              return document.createElement('host-button');
+            },
+            updateButton(button, { active }) {
+              button.toggleAttribute('active', active);
+            },
+          },
+          'table',
+        ],
+      ],
+      createIcon({ key }) {
+        calls.push('icon ' + key);
+        return document.createElement('b');
+      },
+      createButton({ key, icon }) {
+        calls.push('button ' + key);
+        let button = document.createElement('button');
+        button.append(icon);
+        return button;
+      },
+    });
+  });
+  const bar = page.locator('#north-bar');
+  const italic = bar.getByRole('button', { name: 'Kurzíva' });
+  await expect(bar.locator('button b')).toHaveCount(1);
+  await expect(bar.locator('host-button i')).toHaveCount(1);
+  await expect(italic).toHaveText('Kurzíva');
+  await expect(italic).toHaveAttribute('aria-disabled', 'true');
+
+  await select(page, 'north');
+  await expect(italic).toHaveAttribute('aria-disabled', 'false');
+  await bar.getByRole('button', { name: 'Bold' }).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(italic).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#north .ce-paragraph i')).toHaveText('north');
+  await expect(italic).toHaveAttribute('aria-pressed', 'true');
+  await expect(italic).toHaveAttribute('active', '');
+  expect(await page.evaluate(() => getSelection().toString())).toBe('north');
+  expect(await page.evaluate(() => calls)).toEqual([
+    'icon bold',
+    'button bold',
+    'item icon italic',
+    'item button italic',
+  ]);
+});
+
+test('SEL-04 a custom link panel can be dismissed and reopened without losing its selection', async ({ page }) => {
+  await page.evaluate(async () => {
+    window.first = await start('north', {
+      items: [
+        [
+          {
+            key: 'link',
+            label: 'Add URL',
+            createDropdown({ button, key, label }) {
+              let panel = document.createElement('section');
+              panel.className = 'link-panel';
+              panel.dataset.owner = button.dataset.action;
+              panel.dataset.title = key + '-' + label;
+              return panel;
+            },
+          },
+        ],
+      ],
+      createDropdown() {
+        throw new Error('An item factory takes precedence.');
+      },
+    });
+  });
+  await select(page, 'north');
+  const link = page.getByRole('button', { name: 'Add URL' });
+  const panel = page.getByRole('dialog', { name: 'Add URL' });
+  await link.click();
+  await expect(panel).toHaveClass(/link-panel/);
+  await expect(panel).toHaveAttribute('data-owner', 'link');
+  await expect(panel).toHaveAttribute('data-title', 'link-Add URL');
+  await expect(panel.locator('input')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(link).toBeFocused();
+  await page.keyboard.press('Enter');
+  await panel.locator('input').fill('https://example.com');
+  await panel.getByRole('button', { name: 'Apply' }).click();
+  await expect(page.locator('#north a')).toHaveText('north');
+  await expect(panel).toHaveCount(0);
+  await select(page, 'north');
+  await link.click();
+  await expect(panel).toHaveCount(1);
+  await page.evaluate(() => {
+    const button = document.querySelector('#north-bar [data-action="link"]');
+    first.toolbar.destroy();
+    first.toolbar.activate = () => {
+      throw new Error('A detached button invoked a command.');
+    };
+    button.click();
+  });
+  await expect(panel).toHaveCount(0);
+  await expect(link).toHaveCount(0);
+});
+
+test('SEL-04 a history-only toolbar requests icons for its two buttons only', async ({ page }) => {
+  let requested = await page.evaluate(async () => {
+    let keys = [];
+    window.first = await start('north', {
+      items: [['undo', 'redo']],
+      createIcon({ key }) {
+        keys.push(key);
+      },
+    });
+    return keys;
+  });
+  expect(requested).toEqual(['undo', 'redo']);
+  await expect(page.locator('#north-bar .ett-button svg')).toHaveCount(2);
+  await expect(page.locator('#north-bar .ett-button')).toHaveCount(2);
+});
