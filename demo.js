@@ -1,11 +1,12 @@
-import EditorToolbar, { ColorPalette } from './index.js';
+import { version } from './package.json';
+import EditorToolbar, { ColorPalette } from 'editorjs-top-toolbar';
 import EditorJS from '@editorjs/editorjs';
 import Header from '@editorjs/header';
 import Underline from '@editorjs/underline';
 import List from '@editorjs/list';
 import Table from '@editorjs/table';
 import Delimiter from '@editorjs/delimiter';
-import './style.css';
+import 'editorjs-top-toolbar/style.css';
 import './demo.css';
 
 let sample = [
@@ -47,6 +48,10 @@ async function startDemo() {
   let json = document.querySelector('#json');
   let output = document.querySelector('#output');
   let words = document.querySelector('#words');
+
+  let release = document.querySelector('#release');
+  release.textContent = 'npm v' + version;
+  release.href = 'https://www.npmjs.com/package/editorjs-top-toolbar/v/' + version;
 
   let editor = new EditorJS({
     holder: 'editor',

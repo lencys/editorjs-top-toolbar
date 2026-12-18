@@ -7,18 +7,14 @@ words, click **A** and try several text colors and highlights. Open **View Edito
 
 ## Quick start
 
-The [live demo](https://lencys.github.io/editorjs-top-toolbar/) runs the code on `main`. To try
-[item commands](#custom-actions-and-controls) and [button and dropdown hooks](#custom-buttons-icons-and-dropdowns)
-before the next npm release, install this branch.
+Version 0.2.0 adds [commands on individual items](#custom-actions-and-controls) and
+[custom buttons, icons and dropdowns](#custom-buttons-icons-and-dropdowns). Try the **+¶** button in the
+[live demo](https://lencys.github.io/editorjs-top-toolbar/) to add a paragraph, then choose **Undo**.
+
+Upgrading from 0.1.1? Move each handler from the top-level `commands` option to the matching item’s `command` field.
 
 ```sh
-npm install @editorjs/editorjs github:lencys/editorjs-top-toolbar#main
-```
-
-For the published version, use the registry package. Version 0.1.1 supports string items and custom renderers.
-
-```sh
-npm install @editorjs/editorjs editorjs-top-toolbar
+npm install @editorjs/editorjs editorjs-top-toolbar@0.2.0
 ```
 
 Place the toolbar outside the editor.
