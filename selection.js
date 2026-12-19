@@ -4,7 +4,7 @@ export const marks = {
   bold: 'b,strong',
   italic: 'i,em',
   underline: 'u',
-  strikethrough: 's,strike,del',
+  strikethrough: 's,strike,del,span.cdx-strikethrough',
   superscript: 'sup',
   subscript: 'sub',
   inlineCode: 'code',
@@ -17,7 +17,7 @@ const formatting = Object.values(marks).join(',');
 /**
  * Capture editable ranges before a toolbar button or menu takes focus.
  * @param {HTMLElement} root Editor container.
- * @returns {{el: Element, ranges: Range[]}|null} A caret has no selected ranges.
+ * @returns {{el: Element, ranges: Range[], caret: Range|null}|null} A caret has no selected ranges.
  */
 export function capture(root) {
   let selection = root.ownerDocument.getSelection();
@@ -34,7 +34,7 @@ export function capture(root) {
 
   let field = el.closest(editable);
   let ranges = selection.isCollapsed ? [] : selectionRanges(field?.contains(range.endContainer) ? field : root);
-  return { el, ranges };
+  return { el, ranges, caret: field && range.collapsed ? range.cloneRange() : null };
 }
 
 /**
@@ -69,13 +69,13 @@ export function fragments(ranges) {
 
 /**
  * Find an inline ancestor without crossing the editable field boundary.
- * @param {Text} node Selected text.
+ * @param {Node} node Text or caret container.
  * @param {Function} matches Predicate for the desired mark.
  * @returns {Element|null} Innermost matching element.
  */
 function ancestor(node, matches) {
   for (
-    let el = node.parentElement;
+    let el = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
     el?.isContentEditable && !el.hasAttribute('contenteditable');
     el = el.parentElement
   ) {
@@ -85,17 +85,61 @@ function ancestor(node, matches) {
 }
 
 /**
- * Compute toggle state for the whole selection, including mixed formatting.
- * @param {object[]} parts Text slices from fragments().
+ * Detect explicit marks and inherited bold in headings and table headers.
+ * @param {Node} node Text or caret container.
+ * @param {string} key Inline command.
+ * @returns {boolean} Whether the mark applies here.
+ */
+function marked(node, key) {
+  if (ancestor(node, (el) => el.matches(marks[key]))) return true;
+
+  let el = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+  return key === 'bold' && Number(el.ownerDocument.defaultView.getComputedStyle(el).fontWeight) >= 600;
+}
+
+/**
+ * Ignore whitespace-only runs at formatting boundaries, without dropping them from edits.
+ * @param {object} part Selected text slice.
+ * @returns {boolean} Whether this slice contains visible text.
+ */
+function visible({ node, start, end }) {
+  return !!node.data
+    .slice(start, end)
+    .replace(/[\u200B\uFEFF]/g, '')
+    .trim();
+}
+
+/**
+ * Report the active marks without moving focus or changing the saved selection.
+ * @param {object[]} parts Selected text slices.
+ * @param {Range|null} caret Optional collapsed range, independent of actionable ranges.
  * @returns {Record<string, boolean>} Active toolbar controls.
  */
-export function markState(parts) {
+export function markState(parts, caret) {
+  let nodes = parts.filter(visible).map(({ node }) => node);
   let state = {};
-  for (let [key, selector] of Object.entries(marks)) {
-    state[key] = parts.length > 0 && parts.every(({ node }) => ancestor(node, (el) => el.matches(selector)));
+  let live = false;
+
+  if (!parts.length && caret?.collapsed && caret.startContainer.isConnected) {
+    let node = caret.startContainer;
+    let el = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+    if (el?.isContentEditable) {
+      nodes.push(node);
+      let selection = el.ownerDocument.getSelection();
+      live = selection?.isCollapsed && selection.anchorNode === node && selection.anchorOffset === caret.startOffset;
+    }
   }
 
-  state.colorPalette = parts.some(({ node }) => ancestor(node, readMark));
+  for (let key of Object.keys(marks)) {
+    // At a live caret a keyboard toggle can precede the first typed character.
+    if (live && ['bold', 'italic', 'underline', 'superscript', 'subscript'].includes(key)) {
+      state[key] = nodes[0].ownerDocument.queryCommandState(key);
+    } else {
+      state[key] = nodes.length > 0 && nodes.every((node) => marked(node, key));
+    }
+  }
+
+  state.colorPalette = nodes.some((node) => ancestor(node, readMark));
   return state;
 }
 
@@ -121,19 +165,17 @@ function unwrap(node, matches) {
   let mark;
 
   while ((mark = ancestor(node, matches))) {
+    // Split only the removed mark. Cloning the entire path would split links and annotations.
     for (let child = node; child !== mark; child = child.parentElement) {
-      let parent = child.parentElement;
+      for (let side of ['before', 'after']) {
+        if (side === 'before' ? !child.previousSibling : !child.nextSibling) continue;
 
-      if (child.previousSibling) {
-        let before = parent.cloneNode(false);
-        while (parent.firstChild !== child) before.append(parent.firstChild);
-        parent.before(before);
-      }
+        let outside = node.ownerDocument.createRange();
+        outside.selectNodeContents(child.parentElement);
+        if (side === 'before') outside.setEndBefore(child);
+        else outside.setStartAfter(child);
 
-      if (child.nextSibling) {
-        let after = parent.cloneNode(false);
-        while (child.nextSibling) after.append(child.nextSibling);
-        parent.after(after);
+        outside.surroundContents(mark.cloneNode(false));
       }
     }
 
@@ -151,19 +193,43 @@ export function validLink(value) {
 }
 
 /**
+ * Format saved ranges when a host owns command history and the toolbar is optional.
+ * @param {Range[]} ranges Selected portions of editable fields from a single editor.
+ * @param {string} key Inline command or clearFormatting.
+ * @param {object} [options] Mark class, custom wrapping or clearing policy.
+ * @param {string} [options.className] Class required by the registered inline tool.
+ * @param {Function} [options.wrap] Wrap one isolated text node via an inline tool's Range API.
+ * @param {boolean} [options.preserveLinks] Leave links intact when clearing marks.
+ * @param {boolean} [options.preserveColors] Leave colors intact when clearing marks.
+ * @returns {boolean} Whether a supported command had editable text to format.
+ */
+export function formatSelection(ranges, key, options = {}) {
+  if (key === 'link' || (!Object.hasOwn(marks, key) && key !== 'clearFormatting')) return false;
+
+  let parts = fragments(ranges);
+  if (!parts.length) return false;
+
+  format(parts, key, undefined, options);
+  return true;
+}
+
+/**
  * Toggle a mark on the selected characters and restore the resulting selection.
  * @param {object[]} parts Selected text slices.
  * @param {string} key Inline command.
  * @param {string|null} value Link URL or null to unlink.
+ * @param {object} [options] Host formatting options.
  * @returns {void}
  * @throws {TypeError} For unsupported link destinations.
  */
-export function format(parts, key, value) {
+export function format(parts, key, value, options = {}) {
   if (key === 'link' && value !== null && !validLink(value)) throw new TypeError('Invalid link');
 
   let selector = marks[key];
   let matches = (el) => el.matches(selector);
-  let remove = key === 'link' ? value === null : selector && parts.every(({ node }) => ancestor(node, matches));
+  let selected = parts.filter(visible);
+  let remove =
+    key === 'link' ? value === null : selector && selected.length && selected.every(({ node }) => marked(node, key));
   let fields = new Set();
 
   for (let part of parts) {
@@ -177,24 +243,51 @@ export function format(parts, key, value) {
     fields.add(node.parentElement.closest(editable));
 
     if (key === 'clearFormatting') {
-      unwrap(node, (el) => el.matches(formatting) || readMark(el));
+      unwrap(node, (el) => {
+        if (options.preserveLinks && el.matches('a')) return false;
+
+        return el.matches(formatting) || (!options.preserveColors && readMark(el));
+      });
       continue;
     }
 
     if (key === 'link' || remove) unwrap(node, matches);
 
-    if (remove || ancestor(node, matches)) continue;
+    if (remove || marked(node, key)) continue;
 
     if (key === 'subscript' || key === 'superscript') unwrap(node, (el) => el.matches('sup,sub'));
 
+    if (options.wrap) {
+      let range = node.ownerDocument.createRange();
+      range.selectNode(node);
+      options.wrap(range);
+      continue;
+    }
+
     let mark = node.ownerDocument.createElement(selector.split(',')[0]);
-    if (key === 'underline') mark.className = 'cdx-underline';
+    if (options.className) mark.className = options.className;
+    else if (key === 'underline') mark.className = 'cdx-underline';
 
     if (key === 'link') mark.setAttribute('href', value);
 
     // APPEND
     node.before(mark);
     mark.append(node);
+
+    // Keep a mixed selection in one run without merging links or different attributes.
+    if (key !== 'link') {
+      let previous = mark.previousSibling;
+      let next = mark.nextSibling;
+      let template = mark.cloneNode(false);
+      if (template.isEqualNode(previous?.cloneNode(false))) {
+        mark.prepend(...previous.childNodes);
+        previous.remove();
+      }
+      if (template.isEqualNode(next?.cloneNode(false))) {
+        mark.append(...next.childNodes);
+        next.remove();
+      }
+    }
   }
 
   let first = parts[0].node;

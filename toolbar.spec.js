@@ -319,3 +319,30 @@ test('SEL-05 the demo command appends one empty paragraph and supports undo', as
   await expect(blocks).toHaveCount(count);
   await expect(paragraph(page)).toHaveText(phrase);
 });
+
+test('SEL-06 caret shows active marks without enabling a range-only command', async ({ page }) => {
+  const field = paragraph(page);
+  const palette = control(page, 'colorPalette');
+  const bold = control(page, 'bold');
+
+  await field.evaluate((el) => {
+    el.innerHTML =
+      'North <span style="color: #1558bc;"><b><span style="background-color: #f8e988;">star</span></b></span> rises';
+  });
+  await field.locator('b').click();
+  await expect(palette).toHaveAttribute('aria-pressed', 'true');
+  await expect(palette).toBeDisabled();
+  await expect(bold).toHaveAttribute('aria-pressed', 'true');
+  await field.evaluate((el) => getSelection().collapse(el.lastChild, 3));
+  await expect(palette).toHaveAttribute('aria-pressed', 'false');
+  await expect(bold).toHaveAttribute('aria-pressed', 'false');
+
+  await field.evaluate((el) =>
+    getSelection().setBaseAndExtent(el.firstChild, 4, el.querySelector('b span').firstChild, 4),
+  );
+  await expect(palette).toHaveAttribute('aria-pressed', 'true');
+  await expect(palette).toBeEnabled();
+  await expect(bold).toHaveAttribute('aria-pressed', 'false');
+  await field.evaluate((el) => getSelection().setBaseAndExtent(el.lastChild, 0, el.lastChild, 6));
+  await expect(palette).toHaveAttribute('aria-pressed', 'false');
+});

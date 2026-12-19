@@ -1,5 +1,5 @@
 import { applyColor } from 'editorjs-color-palette';
-import { format, marks, markState } from './selection.js';
+import { format, fragments, marks, markState } from './selection.js';
 
 export const labels = {
   toolbar: 'Text formatting',
@@ -147,27 +147,41 @@ export function enabledControls({ toolbar, block, selected, parts }) {
 }
 
 /**
+ * Inspect saved ranges or a caret without mounting a toolbar.
+ * @param {object} options Selection from a single editor.
+ * @param {object} [options.block] First Editor.js block.
+ * @param {Range[]} [options.ranges] Nonempty ranges clipped to editable fields.
+ * @param {Range|null} [options.caret] A collapsed range when there is no selection.
+ * @returns {object} Active marks, block style and alignment.
+ */
+export function getSelectionState({ block, ranges = [], caret, parts = fragments(ranges) } = {}) {
+  let pressed = markState(parts, caret);
+  let holder = block?.holder;
+  let heading = block?.name === 'header' && holder.querySelector('h1,h2,h3,h4,h5,h6');
+  let textStyle = heading ? 'header' + heading.tagName.slice(1) : 'paragraph';
+  let alignment = holder?.querySelector('[data-ett-alignment]')?.dataset.ettAlignment;
+  alignment ??= alignments.find((option) => holder?.querySelector('.ce-tune-alignment--' + option)) ?? 'left';
+
+  for (let option of alignments) pressed[option] = alignment === option;
+  let list =
+    block?.name === 'list' && holder.querySelector('.cdx-list-ordered, .cdx-list-unordered, .cdx-list-checklist');
+  for (let [key, style] of Object.entries(lists)) {
+    pressed[key] = !!list && list.classList.contains('cdx-list-' + style);
+  }
+
+  return { pressed, textStyle, alignment };
+}
+
+/**
  * Read display state without changing the selection or moving focus.
  * @param {object} context Current editor and editable selection.
  * @returns {object} Renderer state.
  */
 export function controlState(context) {
-  let { editor, block, parts } = context;
-  let pressed = markState(parts);
-  let heading = block?.name === 'header' && block.holder.querySelector('h1,h2,h3,h4,h5,h6');
-  let textStyle = heading ? 'header' + heading.tagName[1] : 'paragraph';
-  let alignment = block?.holder.querySelector('[data-ett-alignment]')?.dataset.ettAlignment;
-
-  for (let option of alignments) pressed[option] = alignment === option;
-  for (let [key, style] of Object.entries(lists)) {
-    pressed[key] = Boolean(block?.holder.querySelector('.cdx-list-' + style));
-  }
-
   return {
-    hidden: editor.readOnly.isEnabled,
-    textStyle,
+    ...getSelectionState(context),
+    hidden: context.editor.readOnly.isEnabled,
     enabled: enabledControls(context),
-    pressed,
   };
 }
 

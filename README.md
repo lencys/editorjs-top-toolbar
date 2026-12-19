@@ -7,14 +7,17 @@ words, click **A** and try several text colors and highlights. Open **View Edito
 
 ## Quick start
 
-Version 0.2.0 adds [commands on individual items](#custom-actions-and-controls) and
+Version 0.3.0 reports active marks at the caret and shares [selection state and formatting](#saved-selections)
+with custom renderers and hosts that manage their own history.
+
+Version 0.2.0 added [commands on individual items](#custom-actions-and-controls) and
 [custom buttons, icons and dropdowns](#custom-buttons-icons-and-dropdowns). Try the **+¶** button in the
 [live demo](https://lencys.github.io/editorjs-top-toolbar/) to add a paragraph, then choose **Undo**.
 
 Upgrading from 0.1.1? Move each handler from the top-level `commands` option to the matching item’s `command` field.
 
 ```sh
-npm install @editorjs/editorjs editorjs-top-toolbar@0.2.1
+npm install @editorjs/editorjs editorjs-top-toolbar@0.3.0
 ```
 
 Place the toolbar outside the editor.
@@ -195,6 +198,34 @@ use the [external dropdown API](#external-dropdowns).
   text. Ctrl or Cmd with Z undoes a command. Add Shift to redo.
 
 The toolbar hides in read-only mode. When removing an editor, call `toolbar.destroy()` before `editor.destroy()`.
+
+## Saved selections
+
+The renderer receives `pressed.colorPalette` for both text color and highlight. It is true when the caret is
+inside either mark or any visible part of the selection has one. A caret does not enable commands that need
+selected text. Other inline controls report a match when all visible text shares that format.
+
+Hosts that save their own selection can read the same state without moving focus or mounting a toolbar.
+
+```js
+import { getSelectionState, formatSelection } from 'editorjs-top-toolbar';
+
+const { pressed, alignment, textStyle } = getSelectionState({ block, ranges, caret });
+colorButton.setAttribute('aria-pressed', String(pressed.colorPalette));
+
+// Inside a host-managed undo transaction
+formatSelection(ranges, 'clearFormatting', { preserveLinks: true });
+```
+
+Pass the first Editor.js block and nonempty ranges clipped to editable fields of the same editor. For a caret,
+pass a collapsed `Range` as `caret` and an empty `ranges` array. Read the state again after each edit.
+The result includes list styles (`unorderedList`, `orderedList`, `checklist`), heading level and alignment.
+
+`formatSelection(ranges, key, options)` toggles bold, italic, underline, strikethrough, inlineCode, superscript
+or subscript, or runs clearFormatting. It returns false for unsupported keys or empty selections. Use
+`className` for an inline tool's markup or `wrap(range)` to wrap each isolated text node with that tool.
+Clearing honors `preserveLinks` and `preserveColors`. The host owns permissions, history and persistence
+when calling this function directly. Use `toolbar.run()` for the toolbar's own checks and undo stack.
 
 ## External dropdowns
 

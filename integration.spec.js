@@ -14,7 +14,9 @@ test.beforeAll(async () => {
       resolveDir: process.cwd(),
       contents: `
         import EditorJS from '@editorjs/editorjs';
-        import EditorToolbar from 'editorjs-top-toolbar';
+        import EditorToolbar, { getSelectionState, formatSelection } from 'editorjs-top-toolbar';
+        window.getSelectionState = getSelectionState;
+        window.formatSelection = formatSelection;
         import 'editorjs-top-toolbar/style.css';
 
         window.attach = (editor, holder, options) => new EditorToolbar({ editor, holder, ...options });
@@ -426,4 +428,82 @@ test('SEL-05 replacing a menu with a command skips the popup and preserves trans
   await select(page, 'south');
   await page.locator('#south-bar').getByRole('button', { name: 'Link' }).click();
   await expect(page.getByRole('dialog', { name: 'Link' })).toBeVisible();
+});
+
+test('SEL-06 host reads saved ranges and toggles marks without splitting a nested link', async ({ page }) => {
+  await page.evaluate(async () => {
+    window.first = await start('north');
+    window.second = await start('south');
+    const field = document.querySelector('#north .ce-paragraph');
+    field.innerHTML = '<b><a href="/news"><span style="background-color: #f8e988;">North</span></a></b>, star';
+    const node = field.querySelector('span').firstChild;
+    const range = document.createRange();
+    range.setStart(node, 1);
+    range.setEnd(node, 4);
+    window.saved = range;
+    field.focus();
+    getSelection().collapse(node, 2);
+  });
+  const button = page.locator('#north-bar [data-action="bold"]');
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await select(page, 'south');
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  const state = await page.evaluate(() => getSelectionState({ ranges: [saved] }));
+  expect(state.pressed).toMatchObject({ bold: true, colorPalette: true, link: true });
+  await page.evaluate(() => formatSelection([saved], 'clearFormatting', { preserveLinks: true }));
+  const link = page.locator('#north a');
+  await expect(link).toHaveText('North');
+  await expect(link.locator('b')).toHaveText(['N', 'h']);
+  await expect(link.locator('span')).toHaveText(['N', 'h']);
+  expect(await page.evaluate(() => getSelection().toString())).toBe('ort');
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('#south .ce-paragraph')).toHaveText('south');
+});
+
+test('SEL-06 reads block and caret state with no toolbar instance', async ({ page }) => {
+  const states = await page.evaluate(() => {
+    const holder = document.getElementById('north');
+    holder.innerHTML =
+      '<div class="ce-tune-alignment--right"><h3 contenteditable="true"><span class="cdx-strikethrough"><sub><i><u><code>North</code></u></i></sub></span></h3></div>';
+    let caret = document.createRange();
+    caret.setStart(holder.querySelector('code').firstChild, 2);
+    caret.collapse(true);
+    let heading = getSelectionState({ block: { name: 'header', holder }, caret });
+    holder.innerHTML = '<ul class="cdx-list-unordered"><li><ol class="cdx-list-ordered"></ol></li></ul>';
+    let list = getSelectionState({ block: { name: 'list', holder } });
+    return { heading, list };
+  });
+  expect(states.heading).toMatchObject({
+    textStyle: 'header3',
+    alignment: 'right',
+    pressed: {
+      italic: true,
+      underline: true,
+      strikethrough: true,
+      subscript: true,
+      superscript: false,
+      inlineCode: true,
+    },
+  });
+  expect(states.list.pressed).toMatchObject({ unorderedList: true, orderedList: false, checklist: false });
+});
+
+test('SEL-06 bold unifies adjacent runs and toggles off without moving the selection', async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const field = document.getElementById('north');
+    field.contentEditable = 'true';
+    field.innerHTML = '<b>One</b> two <b>three</b> four';
+    const range = document.createRange();
+    range.setStart(field.firstChild.firstChild, 0);
+    range.setEnd(field.querySelectorAll('b')[1].firstChild, 5);
+    formatSelection([range], 'bold');
+    const html = field.innerHTML;
+    formatSelection([getSelection().getRangeAt(0)], 'bold');
+    return { html, plain: field.innerHTML, selection: getSelection().toString() };
+  });
+  expect(result).toEqual({
+    html: '<b>One two three</b> four',
+    plain: 'One two three four',
+    selection: 'One two three',
+  });
 });

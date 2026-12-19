@@ -6,6 +6,8 @@ import Popup from './popup.js';
 import DefaultRenderer from './renderer.js';
 
 export { DefaultRenderer };
+export { formatSelection } from './selection.js';
+export { getSelectionState } from './commands.js';
 export { default as ColorPalette } from 'editorjs-color-palette';
 
 /** Optional block tune for text alignment in edit and read-only views. */
@@ -208,6 +210,7 @@ export default class EditorToolbar {
       if (path.includes(this.holder) || path.includes(this.popup.element)) return;
 
       this.ranges = [];
+      this.caret = null;
       this.activeBlock = null;
     };
 
@@ -293,12 +296,14 @@ export default class EditorToolbar {
 
     if (current) {
       this.ranges = current.ranges;
+      this.caret = current.caret;
       this.activeBlock = this.editor.blocks.getBlockByElement(current.el);
     } else if (!this.busy && !this.holder.contains(focus) && !this.popup.element?.contains(focus)) {
       this.ranges = [];
+      this.caret = null;
     }
 
-    this.state = controlState(this.context(this.ranges));
+    this.state = controlState({ ...this.context(this.ranges), caret: this.caret });
 
     if (this.state.hidden) this.popup.close();
 
@@ -339,6 +344,7 @@ export default class EditorToolbar {
   async restore(key) {
     this.popup.close();
     this.ranges = [];
+    this.caret = null;
     let { blocks, caret } = this.editor;
     let doc = this.root.ownerDocument;
     let index = blocks.getCurrentBlockIndex();
@@ -422,6 +428,7 @@ export default class EditorToolbar {
     this.renderer.destroy();
     this.history.clear();
     this.ranges = [];
+    this.caret = null;
 
     if (this.hideInlineToolbar) this.root.classList.remove('ett-editor');
 
