@@ -84,3 +84,23 @@ The demo exposes the active text style and distinct list icons.
 and respects read-only mode. Overriding a menu bypasses its popup. No shared configuration is mutated.
 
 **Cleanup** — Close the isolated pages. All changes are in memory.
+
+## SEL-06 · Caret and selection state in native and external controls
+
+**Goal** — Use the same state during editing, for saved selections and with a custom renderer.
+
+**Prerequisites** — The local demo and two isolated editor instances.
+
+**Steps**
+
+1. Place the caret inside nested text color, highlight and bold marks, then in plain text.
+2. Select a colored word including plain punctuation. Select only that punctuation afterwards.
+3. Check a heading, alignment, lists, links, legacy strikethrough, subscripts and superscripts using saved ranges.
+4. Toggle a partial selection and clear formatting inside a link while preserving that link. Move to the second editor.
+5. Apply bold across adjacent plain and bold text, then toggle it off. Check the mark count and selected text.
+
+**Expected result** — The color control stays pressed while either layer is present, including at a caret.
+A caret alone never enables range-only actions. The host can read the same state independently of focus.
+Ordinary marks require all visible text to match. The two editors stay independent.
+
+**Cleanup** — Close the isolated pages. All changes are in memory.
