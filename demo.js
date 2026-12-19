@@ -9,7 +9,7 @@ import Delimiter from '@editorjs/delimiter';
 import 'editorjs-top-toolbar/style.css';
 import './demo.css';
 
-let sample = [
+let journal = [
   { type: 'header', data: { text: 'Two days in Lisbon', level: 2 } },
   {
     type: 'paragraph',
@@ -25,7 +25,11 @@ let sample = [
       text: 'My favorite find was a tiny café with <i>just three tables</i> overlooking the river.',
     },
   },
+];
+
+let plans = [
   { type: 'header', data: { text: 'Sunday plans', level: 3 } },
+  { type: 'paragraph', data: { text: 'Meet outside the café at nine.' } },
   {
     type: 'list',
     data: {
@@ -41,21 +45,17 @@ let sample = [
 ];
 
 /**
- * Demonstrate toolbar-wide factories and overrides on individual controls.
- * @returns {Promise<void>} Resolves after the first preview update.
+ * Create an independent document with the same set of formatting tools.
+ * @param {string} id Editor container ID.
+ * @param {object[]} blocks Initial document content.
+ * @param {Function} onChange Refresh the preview after an edit.
+ * @returns {object} Editor instance and its container.
  */
-async function startDemo() {
-  let json = document.querySelector('#json');
-  let output = document.querySelector('#output');
-  let words = document.querySelector('#words');
-
-  let release = document.querySelector('#release');
-  release.textContent = 'npm v' + version;
-  release.href = 'https://www.npmjs.com/package/editorjs-top-toolbar/v/' + version;
-
+function createEditor(id, blocks, onChange) {
+  let holder = document.getElementById(id);
   let editor = new EditorJS({
-    holder: 'editor',
-    minHeight: 40,
+    holder,
+    minHeight: 24,
     inlineToolbar: true,
     tunes: ['alignment'],
     tools: {
@@ -68,13 +68,32 @@ async function startDemo() {
       alignment: EditorToolbar.Alignment,
       colors: { class: ColorPalette, config: { nativeDropdown: false } },
     },
-    data: { blocks: sample },
-    onChange: updatePreview,
+    data: { blocks },
+    onChange,
   });
 
-  await editor.isReady;
-  new EditorToolbar({
-    editor,
+  return { editor, holder };
+}
+
+/**
+ * Share a single toolbar between the travel journal and the itinerary.
+ * @returns {Promise<void>} Resolves after the first preview update.
+ */
+async function startDemo() {
+  let json = document.querySelector('#json');
+  let output = document.querySelector('#output');
+  let words = document.querySelector('#words');
+  let previewLabel = document.querySelector('#preview-label');
+  let release = document.querySelector('#release');
+  release.textContent = 'npm v' + version;
+  release.href = 'https://www.npmjs.com/package/editorjs-top-toolbar/v/' + version;
+
+  let toolbar;
+  let documents = [createEditor('editor', journal, updatePreview), createEditor('planner', plans, updatePreview)];
+  await Promise.all(documents.map(({ editor }) => editor.isReady));
+
+  toolbar = new EditorToolbar({
+    editor: documents[0].editor,
     holder: 'toolbar',
     items: [
       [
@@ -140,6 +159,12 @@ async function startDemo() {
     },
   });
 
+  for (let { editor, holder } of documents) {
+    holder.addEventListener('focusin', async () => {
+      if (await toolbar.setEditor(editor)) await updatePreview();
+    });
+  }
+
   json.addEventListener('toggle', updatePreview);
   document.querySelector('#reset').addEventListener('click', () => {
     location.reload();
@@ -148,18 +173,28 @@ async function startDemo() {
   await updatePreview();
 
   /**
-   * Counts words in the editor and serializes blocks only while the JSON panel is open.
+   * Show the active document's word count and, when expanded, its saved JSON.
    * @returns {Promise<void>} Resolves when the visible preview is current.
    */
   async function updatePreview() {
-    let blocks = document.querySelectorAll('#editor .ce-block__content');
+    if (!toolbar) return;
+    let active = toolbar.getEditor();
+    let { holder } = documents.find(({ editor }) => editor === active);
+
+    for (let entry of documents) {
+      entry.holder.parentElement.setAttribute('aria-current', String(entry.editor === active));
+    }
+
+    previewLabel.textContent = holder.parentElement.querySelector('header').textContent;
+    let blocks = holder.querySelectorAll('.ce-block__content');
     let text = Array.from(blocks, (block) => block.innerText).join(' ');
     let count = text.match(/\S+/g)?.length ?? 0;
 
     words.textContent = count === 1 ? '1 word' : `${count} words`;
 
     if (json.open) {
-      output.textContent = JSON.stringify(await editor.save(), null, 2);
+      let data = await active.save();
+      if (toolbar.getEditor() === active) output.textContent = JSON.stringify(data, null, 2);
     }
   }
 }

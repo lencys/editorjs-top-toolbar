@@ -156,29 +156,57 @@ h1 span {
   font-weight: 650;
 }
 
-#editor {
-  padding: clamp(22px, 4vw, 42px) clamp(20px, 8vw, 90px) 16px;
+.document {
+  padding: clamp(16px, 2.5vw, 24px) clamp(20px, 8vw, 90px) 6px;
   font-size: clamp(16px, 1.8vw, 18px);
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
 
-#editor .ce-header {
+.document + .document {
+  border-top: 1px solid var(--line);
+}
+
+.document > header,
+#preview-label {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.document > header {
+  max-width: 650px;
+  margin: 0 auto 8px;
+}
+
+.document[aria-current='true'] {
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+.document[aria-current='true'] > header {
+  color: var(--accent);
+}
+
+.document[aria-current='true'] > header::after {
+  content: ' · Active';
+}
+
+.document .ce-header {
   padding: 0.6em 0 0.25em;
   letter-spacing: -0.035em;
   line-height: 1.25;
 }
 
-#editor .ce-block:first-child .ce-header {
+.document .ce-block:first-child .ce-header {
   padding-top: 0;
 }
-#editor h2.ce-header {
+.document h2.ce-header {
   font-size: 1.75em;
 }
-#editor h3.ce-header {
+.document h3.ce-header {
   font-size: 1.2em;
 }
-#editor .ce-paragraph {
+.document .ce-paragraph {
   line-height: inherit;
   margin-bottom: 0.3em;
 }
@@ -242,6 +270,23 @@ footer {
 }
 #message {
   color: #ae2e24;
+}
+
+/* Keep the mobile block controls beside the text, clear of the next editable block. */
+@media (max-width: 650px) {
+  .document {
+    padding-inline: 48px 14px;
+    padding-bottom: 24px;
+  }
+  .document .ce-toolbar__actions {
+    flex-direction: column;
+    left: -44px;
+    transform: translateY(-50%);
+    gap: 3px;
+  }
+  .document .ce-toolbar__settings-btn {
+    margin-left: 0;
+  }
 }
 
 @media (max-width: 600px) {

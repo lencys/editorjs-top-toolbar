@@ -1,4 +1,4 @@
-import { capture, fragments, linkState } from './selection.js';
+import { capture, fragments, linkState, ownsRange } from './selection.js';
 import { controlState, defaultItems, enabledControls, execute, groupsFor, labels, menus } from './commands.js';
 import { enableTextDrag } from './drag.js';
 import History from './history.js';
@@ -76,11 +76,13 @@ function element(value) {
   return typeof value === 'string' ? document.getElementById(value) : value;
 }
 
-/** One toolbar per ready Editor.js instance, mounted outside the editable content. */
+/** A toolbar mounted outside the editable content, controlling one editor at a time. */
 export default class EditorToolbar {
   static Marks = Marks;
   static Alignment = Alignment;
   ranges = [];
+  #histories = new WeakMap();
+  #request = 0;
 
   /**
    * Bind one toolbar to an initialized Editor.js instance.
@@ -105,26 +107,10 @@ export default class EditorToolbar {
   }) {
     this.holder = element(holder);
 
-    if (!editor?.blocks || !this.holder) {
-      throw new Error('Provide a ready Editor.js instance and a toolbar holder.');
-    }
-
-    this.editor = editor;
-    let host = element(root);
-    let first = editor.blocks.getBlockByIndex(0)?.holder;
-    this.root = first ? first.closest('.codex-editor') : host;
-
-    if (root != null && !host?.contains(this.root)) {
-      throw new Error('The specified root must contain this Editor.js instance.');
-    }
-
-    if (!this.root || this.root.contains(this.holder) || this.holder.ownerDocument !== this.root.ownerDocument) {
-      throw new Error('Mount the toolbar outside the Editor.js root in the same document.');
-    }
-
-    if (attached.has(editor)) throw new Error('This editor already has a top toolbar.');
-
     this.renderer = renderer;
+    this.items = items;
+    this.historyLimit = historyLimit;
+    this.hideInlineToolbar = hideInlineToolbar;
     this.itemCommands = new Map();
 
     for (let item of items.flat()) {
@@ -140,47 +126,146 @@ export default class EditorToolbar {
     }
 
     this.labels = { ...labels, ...translations };
-    this.tools = new Map(editor.tools.getBlockTools().map((tool) => [tool.name, tool]));
-    this.menus = menus(this.tools);
-    this.panelKeys = new Set(
-      [...Object.keys(this.menus), 'link', 'colorPalette'].filter((key) => !this.itemCommands.has(key)),
-    );
-    this.history = new History(editor, historyLimit);
-    this.listeners = new AbortController();
-    this.popup = new Popup({
-      root: this.root,
+    this.renderOptions = {
+      holder: this.holder,
+      sticky,
+      createIcon,
+      createButton,
+      updateButton,
+      labels: this.labels,
+      onAction: (key, button, item) => this.activate(key, button, item),
+    };
+    this.popupOptions = {
       labels: this.labels,
       paletteLabels,
       createDropdown,
       getRanges: () => this.getRanges(),
       onSelect: (key, value, ranges) => this.run(key, value, ranges),
-    });
+    };
 
-    let controls = groupsFor(this, items);
+    this.#connect(editor, root);
+  }
+
+  /**
+   * Return the editor currently receiving toolbar commands.
+   * @returns {object|null} Active Editor.js instance, or null after destruction.
+   */
+  getEditor() {
+    return this.editor;
+  }
+
+  /**
+   * Switch to an editor once it is ready, without moving the user's focus.
+   * @param {object} editor Editor.js instance in the toolbar's document.
+   * @returns {Promise<boolean>} False if superseded or destroyed before attachment.
+   * @throws {Error} If the editor cannot be attached.
+   */
+  async setEditor(editor) {
+    if (this.destroyed) return false;
+
+    let request = ++this.#request;
+    if (editor === this.editor) return true;
+
+    try {
+      await editor?.isReady;
+    } catch (error) {
+      if (this.destroyed || request !== this.#request) return false;
+      throw error;
+    }
+
+    if (this.destroyed || request !== this.#request) return false;
+
+    this.#connect(editor);
+    return true;
+  }
+
+  /**
+   * Check the destination before releasing the previous editor.
+   * @param {object} editor Ready Editor.js instance.
+   * @param {HTMLElement|string} [root] Optional initial editor container.
+   * @returns {void}
+   */
+  #connect(editor, root) {
+    if (!editor?.blocks || !this.holder) {
+      throw new Error('Provide a ready Editor.js instance and a toolbar holder.');
+    }
+
+    let host = element(root);
+    let first = editor.blocks.getBlockByIndex(0)?.holder;
+    let target = first ? first.closest('.codex-editor') : host;
+
+    if (root != null && !host?.contains(target)) {
+      throw new Error('The specified root must contain this Editor.js instance.');
+    }
+
+    if (!target || target.contains(this.holder) || this.holder.ownerDocument !== target.ownerDocument) {
+      throw new Error('Mount the toolbar outside the Editor.js root in the same document.');
+    }
+
+    if (attached.has(editor)) throw new Error('This editor already has a top toolbar.');
+
+    let history = this.#histories.get(editor) ?? new History(editor, this.historyLimit);
+    let tools = new Map(editor.tools.getBlockTools().map((tool) => [tool.name, tool]));
+    let choices = menus(tools);
+    let { labels, itemCommands } = this;
+    let panelKeys = new Set([...Object.keys(choices), 'link', 'colorPalette'].filter((key) => !itemCommands.has(key)));
+    let controls = groupsFor({ tools, menus: choices, panelKeys, labels, itemCommands }, this.items);
     let groups = controls.map((group) => group.map((item) => item.key));
-    this.keys = new Set(groups.flat());
+    let layout = JSON.stringify(groups);
+    if (this.layout !== layout) {
+      let options = {
+        ...this.renderOptions,
+        groups,
+        items: controls,
+        tools,
+        menuKeys: Object.keys(choices).filter((key) => panelKeys.has(key)),
+      };
 
-    renderer.mount({
-      holder: this.holder,
-      sticky,
-      groups,
-      items: controls,
-      tools: this.tools,
-      createIcon,
-      createButton,
-      updateButton,
-      menuKeys: Object.keys(this.menus).filter((key) => this.panelKeys.has(key)),
-      labels: this.labels,
-      onAction: (key, button, item) => this.activate(key, button, item),
-    });
+      if (this.keys && this.renderer.setItems) {
+        this.renderer.setItems(options);
+      } else {
+        if (this.keys) this.renderer.destroy();
+        this.renderer.mount(options);
+      }
 
-    this.hideInlineToolbar = hideInlineToolbar && !this.root.classList.contains('ett-editor');
+      this.keys = new Set(groups.flat());
+      this.layout = layout;
+    }
 
-    if (this.hideInlineToolbar) this.root.classList.add('ett-editor');
+    if (this.editor) this.#disconnect();
+
+    this.editor = editor;
+    this.root = target;
+    this.history = history;
+    this.#histories.set(editor, history);
+    this.tools = tools;
+    this.menus = choices;
+    this.panelKeys = panelKeys;
+    this.listeners = new AbortController();
+    this.popup = new Popup({ ...this.popupOptions, root: target });
+    this.addedClass = this.hideInlineToolbar && !target.classList.contains('ett-editor');
+    if (this.addedClass) target.classList.add('ett-editor');
 
     attached.add(editor);
     this.listen();
     this.refresh();
+  }
+
+  /**
+   * Release the current binding while keeping controls and completed history.
+   * @returns {void}
+   */
+  #disconnect() {
+    this.listeners.abort();
+    this.observer.disconnect();
+    this.popup.close();
+    this.ranges = [];
+    this.caret = null;
+    this.activeBlock = null;
+    this.busy = false;
+    this.restoring = null;
+    if (this.addedClass) this.root.classList.remove('ett-editor');
+    attached.delete(this.editor);
   }
 
   /**
@@ -215,13 +300,15 @@ export default class EditorToolbar {
     };
 
     let onInput = (event) => {
+      if (event.target.closest('.codex-editor') !== this.root) return;
       if (!this.busy || event.isTrusted) this.history.clear();
 
       this.refresh();
     };
 
     let onFocus = (event) => {
-      if (event.target.closest('.ce-block')) {
+      if (event.target.closest('.codex-editor') !== this.root) return;
+      if (event.target.closest('.ce-block')?.closest('.codex-editor') === this.root) {
         this.activeBlock = this.editor.blocks.getBlockByElement(event.target);
       }
     };
@@ -247,7 +334,7 @@ export default class EditorToolbar {
 
     let restoring = this.restoring && event.target === this.root.ownerDocument.body;
 
-    if (!restoring && !event.composedPath().includes(this.root)) return;
+    if (!restoring && event.target.closest?.('.codex-editor') !== this.root) return;
 
     let key = event.key.toLowerCase();
     let action = event.shiftKey ? key === 'z' && 'redo' : shortcuts[key];
@@ -266,7 +353,7 @@ export default class EditorToolbar {
    */
   getRanges() {
     return this.ranges
-      .filter((range) => !range.collapsed && this.root.contains(range.commonAncestorContainer))
+      .filter((range) => !range.collapsed && ownsRange(this.root, range))
       .map((range) => range.cloneRange());
   }
 
@@ -281,7 +368,15 @@ export default class EditorToolbar {
     let block = blocks[0] ?? this.block;
     let selected = new Set(blocks.map((item) => this.tools.get(item?.name)));
 
-    return { toolbar: this, editor, block, ranges, parts: fragments(ranges), selected: [...selected] };
+    return {
+      toolbar: this,
+      editor,
+      block,
+      ranges,
+      parts: fragments(ranges),
+      selected: [...selected],
+      signal: this.listeners.signal,
+    };
   }
 
   /**
@@ -346,12 +441,13 @@ export default class EditorToolbar {
     this.ranges = [];
     this.caret = null;
     let { blocks, caret } = this.editor;
+    let { signal } = this.listeners;
     let doc = this.root.ownerDocument;
     let index = blocks.getCurrentBlockIndex();
 
-    let restored = await this.history.restore(key);
+    let restored = await this.history.restore(key, signal);
 
-    if (restored && !this.destroyed && doc.activeElement === doc.body) {
+    if (restored && !signal.aborted && doc.activeElement === doc.body) {
       let last = blocks.getBlocksCount() - 1;
 
       if (last >= 0) caret.setToBlock(Math.max(0, Math.min(index, last)), 'end');
@@ -369,16 +465,17 @@ export default class EditorToolbar {
    */
   async run(key, value, ranges = this.getRanges()) {
     let history = key === 'undo' || key === 'redo';
+    let { signal } = this.listeners;
 
     // During render() the editor temporarily has no blocks. Queue rapid undo/redo.
     if (this.restoring && history) {
       await this.restoring;
-      return this.run(key);
+      return !signal.aborted && this.run(key);
     }
 
     if (this.destroyed || this.busy || this.editor.readOnly.isEnabled) return false;
 
-    if (ranges.some((range) => range.collapsed || !this.root.contains(range.commonAncestorContainer))) return false;
+    if (ranges.some((range) => range.collapsed || !ownsRange(this.root, range))) return false;
 
     let custom = this.itemCommands.has(key);
 
@@ -402,15 +499,18 @@ export default class EditorToolbar {
         return await this.restoring;
       }
 
-      let target = await this.history.record((saved) => execute(key, value, context, saved), context.block);
+      let target = await this.history.record((saved) => execute(key, value, context, saved), context.block, signal);
 
+      if (signal.aborted) return false;
       if (target?.holder && this.root.contains(target.holder)) this.activeBlock = target;
 
       return target !== false;
     } finally {
-      this.restoring = null;
-      this.busy = false;
-      this.refresh();
+      if (!signal.aborted) {
+        this.restoring = null;
+        this.busy = false;
+        this.refresh();
+      }
     }
   }
 
@@ -422,16 +522,10 @@ export default class EditorToolbar {
     if (this.destroyed) return;
 
     this.destroyed = true;
-    this.listeners.abort();
-    this.observer.disconnect();
-    this.popup.close();
+    this.#disconnect();
     this.renderer.destroy();
     this.history.clear();
-    this.ranges = [];
-    this.caret = null;
-
-    if (this.hideInlineToolbar) this.root.classList.remove('ett-editor');
-
-    attached.delete(this.editor);
+    this.#histories = new WeakMap();
+    this.editor = null;
   }
 }

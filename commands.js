@@ -242,6 +242,7 @@ async function editBlock(key, value, context, saved) {
   }
 
   saved ??= await block.save();
+  if (context.signal.aborted) return false;
 
   if (key === 'alignment') {
     return blocks.update(block.id, undefined, { ...saved.tunes, alignment: { alignment: value } });
@@ -290,7 +291,7 @@ export async function execute(key, value, context, saved) {
 
   let target = await editBlock(key, value, context, saved);
 
-  if (target && target.name !== 'delimiter') editor.caret.setToBlock(target.id, 'end');
+  if (target && !context.signal.aborted && target.name !== 'delimiter') editor.caret.setToBlock(target.id, 'end');
 
   return target;
 }

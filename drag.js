@@ -29,6 +29,7 @@ export function enableTextDrag(root, signal) {
     origin = null;
 
     if (event.button !== 0 || event.detail !== 1 || event.defaultPrevented) return;
+    if (event.target.closest('.codex-editor') !== root) return;
 
     origin = field(event.target);
   }

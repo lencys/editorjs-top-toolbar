@@ -66,6 +66,61 @@ test('bold preserves the range, updates button state and supports undo and redo'
   await expect(field).toHaveText(phrase);
 });
 
+test('SEL-10 one toolbar follows focus and previews the active document with its own undo history', async ({
+  page,
+}) => {
+  const first = paragraph(page);
+  const second = page.locator('#planner .ce-paragraph').first();
+  const preview = page.locator('#output');
+  const label = page.locator('#preview-label');
+  const undo = control(page, 'undo');
+
+  await select(page);
+  await control(page, 'bold').click();
+  await page.locator('#json summary').click();
+  await expect(label).toHaveText('Editor 1');
+  await expect(preview).toContainText('North <b>star</b> rises');
+
+  await second.fill('Sunday ferry');
+  await second.selectText();
+  await expect.poll(() => page.evaluate(() => getSelection().toString())).toBe('Sunday ferry');
+  await expect(label).toHaveText('Editor 2');
+  await expect(undo).toBeDisabled();
+  await control(page, 'italic').click();
+  await expect(second.locator('i')).toHaveText('Sunday ferry');
+  await expect(preview).toContainText('<i>Sunday ferry</i>');
+  await expect(preview).not.toContainText('North');
+
+  await first.click();
+  await expect(label).toHaveText('Editor 1');
+  await expect(preview).toContainText('North <b>star</b> rises');
+  await undo.click();
+  await expect(first).toHaveText(phrase);
+  await expect(first.locator('b')).toHaveCount(0);
+  await expect(second.locator('i')).toHaveText('Sunday ferry');
+
+  await second.click();
+  await undo.click();
+  await expect(second).toHaveText('Sunday ferry');
+  await expect(second.locator('i')).toHaveCount(0);
+  await expect(page.locator('.ett-toolbar')).toHaveCount(1);
+});
+
+test('SEL-10 switching editors closes the old palette and colors only the new selection', async ({ page }) => {
+  const second = page.locator('#planner .ce-paragraph').first();
+  const palette = page.locator('.ett-popup .ecp-palette');
+  await select(page);
+  await control(page, 'colorPalette').click();
+  await expect(palette).toBeVisible();
+  await second.focus();
+  await expect(palette).toHaveCount(0);
+  await second.selectText();
+  await control(page, 'colorPalette').click();
+  await palette.locator('[data-palette="textColor"] [data-color="#1558bc"]').click();
+  await expect(second.locator('span')).toHaveCSS('color', 'rgb(21, 88, 188)');
+  await expect(paragraph(page).locator('span')).toHaveCount(0);
+});
+
 test('clearing a partial selection preserves both formatted edges', async ({ page }) => {
   const field = paragraph(page);
   await select(page, 0, phrase.length);
@@ -206,6 +261,21 @@ test('toolbar controls and color popup fit a narrow viewport', async ({ page }) 
       }),
     )
     .toBe(true);
+});
+
+test('SEL-10 mobile block controls stay clear of both editors', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  for (const id of ['editor', 'planner']) {
+    const holder = page.locator('#' + id);
+    const field = holder.locator('.ce-paragraph').first();
+    await field.click();
+    const actions = holder.locator('.ce-toolbar__actions--opened');
+    await expect(actions).toBeVisible();
+    const buttons = await actions.boundingBox();
+    const content = await field.boundingBox();
+    expect(buttons.x).toBeGreaterThanOrEqual(0);
+    expect(buttons.x + buttons.width).toBeLessThanOrEqual(content.x);
+  }
 });
 
 test('real mouse drag formats only selected characters across two blocks', async ({ page }) => {

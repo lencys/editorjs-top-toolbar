@@ -47,6 +47,7 @@ export function navigate(event, buttons, previous, next) {
  */
 function createControl(item, options, signal) {
   let { key, label, showLabel } = item;
+  let { onAction } = options;
   let doc = options.holder.ownerDocument;
   let props = { key, label, showLabel, document: doc };
   let glyph = item.icon?.(props) ?? options.createIcon?.(props) ?? toolIcon(doc, key, options.tools) ?? icon(doc, key);
@@ -89,7 +90,7 @@ function createControl(item, options, signal) {
   button.addEventListener(
     'click',
     () => {
-      if (!button.disabled) options.onAction(key, button, item);
+      if (!button.disabled) onAction(key, button, item);
     },
     { signal },
   );
@@ -134,27 +135,37 @@ export default class DefaultRenderer {
    * @returns {void}
    */
   mount(options) {
-    let { holder, items, labels, sticky } = options;
+    let { holder, labels, sticky } = options;
     let doc = holder.ownerDocument;
-    this.listeners = new doc.defaultView.AbortController();
-    let { signal } = this.listeners;
-    let controls = [];
-    let htmlGroups = [];
     let addSticky = sticky && !holder.classList.contains('ett-sticky');
 
     let htmlToolbar = doc.createElement('div');
     htmlToolbar.className = 'ett-toolbar';
     htmlToolbar.setAttribute('role', 'toolbar');
     htmlToolbar.setAttribute('aria-label', labels.toolbar);
-    htmlToolbar.addEventListener(
-      'keydown',
-      (event) => {
-        this.navigate(event);
-      },
-      { signal },
-    );
+    this.holder = holder;
+    this.toolbar = htmlToolbar;
+    this.labels = labels;
+    this.sticky = addSticky;
+    this.setItems(options);
 
-    for (let group of items) {
+    if (addSticky) holder.classList.add('ett-sticky');
+    holder.append(htmlToolbar);
+  }
+
+  /**
+   * Replace controls only when the newly selected editor supports different items.
+   * @param {object} options Resolved groups and control factories for this editor.
+   * @returns {void}
+   */
+  setItems(options) {
+    let doc = this.holder.ownerDocument;
+    let listeners = new doc.defaultView.AbortController();
+    let { signal } = listeners;
+    let controls = [];
+    let htmlGroups = [];
+
+    for (let group of options.items) {
       let htmlGroup = doc.createElement('div');
       htmlGroup.className = 'ett-group';
 
@@ -168,17 +179,11 @@ export default class DefaultRenderer {
 
     if (controls.length) controls[0].button.tabIndex = 0;
 
-    if (addSticky) holder.classList.add('ett-sticky');
-
-    // APPEND
-    htmlToolbar.append(...htmlGroups);
-    holder.append(htmlToolbar);
-
-    this.holder = holder;
-    this.toolbar = htmlToolbar;
-    this.labels = labels;
+    this.listeners?.abort();
+    this.listeners = listeners;
+    this.toolbar.addEventListener('keydown', (event) => this.navigate(event), { signal });
+    this.toolbar.replaceChildren(...htmlGroups);
     this.controls = controls;
-    this.sticky = addSticky;
   }
 
   /**

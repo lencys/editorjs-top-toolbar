@@ -6,7 +6,7 @@
     <title>Top Toolbar · Editor.js live demo</title>
     <meta
       name="description"
-      content="Try a sticky formatting toolbar for Editor.js. Edit a sample document, experiment with highlights, and inspect the resulting block JSON."
+      content="Try one sticky toolbar with two Editor.js documents. Edit either sample, experiment with highlights, and inspect the active document’s block JSON."
     />
     <link
       rel="icon"
@@ -47,11 +47,7 @@
         <span>Toolbar</span>
       </h1>
       <div class="guide">
-        <p>
-          Select a word to try Italic. Use
-          <strong>+¶</strong>
-          to add a paragraph, then try Undo.
-        </p>
+        <p>Select text in either editor to use the shared toolbar. Each editor has its own undo history.</p>
         <button type="button" id="reset">
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
             <path
@@ -63,13 +59,20 @@
               stroke-linejoin="round"
             />
           </svg>
-          Reset sample
+          Reset both
         </button>
       </div>
 
-      <section class="paper" aria-label="Interactive editor">
+      <section class="paper" aria-label="Shared toolbar demo">
         <div id="toolbar"></div>
-        <div id="editor" aria-label="Editable sample"></div>
+        <section class="document" aria-labelledby="journal-label">
+          <header id="journal-label">Editor 1</header>
+          <div id="editor"></div>
+        </section>
+        <section class="document" aria-labelledby="planner-label">
+          <header id="planner-label">Editor 2</header>
+          <div id="planner"></div>
+        </section>
         <details id="json">
           <summary>
             <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
@@ -83,6 +86,7 @@
               />
             </svg>
             View Editor.js JSON
+            <span id="preview-label"></span>
             <svg class="chevron" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
               <path
                 d="m4 6 4 4 4-4"

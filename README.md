@@ -2,22 +2,14 @@
 
 [Try the live editor](https://lencys.github.io/editorjs-top-toolbar/) · [npm package](https://www.npmjs.com/package/editorjs-top-toolbar) · [Demo source](https://github.com/lencys/editorjs-top-toolbar/blob/main/demo.js)
 
-A sticky formatting toolbar for Editor.js with configurable controls and per-editor history. In the demo, select a few
-words, click **A** and try several text colors and highlights. Open **View Editor.js JSON** to see the saved markup.
+A sticky formatting toolbar for Editor.js with configurable controls and per-editor history. In the demo,
+select text in either editor to [switch the shared toolbar](#share-one-toolbar-between-editors). Apply a
+color with **A** or add a paragraph with **+¶**. Open **View Editor.js JSON** to inspect the active document.
 
 ## Quick start
 
-Version 0.3.0 reports active marks at the caret and shares [selection state and formatting](#saved-selections)
-with custom renderers and hosts that manage their own history.
-
-Version 0.2.0 added [commands on individual items](#custom-actions-and-controls) and
-[custom buttons, icons and dropdowns](#custom-buttons-icons-and-dropdowns). Try the **+¶** button in the
-[live demo](https://lencys.github.io/editorjs-top-toolbar/) to add a paragraph, then choose **Undo**.
-
-Upgrading from 0.1.1? Move each handler from the top-level `commands` option to the matching item’s `command` field.
-
 ```sh
-npm install @editorjs/editorjs editorjs-top-toolbar@0.3.0
+npm install @editorjs/editorjs editorjs-top-toolbar
 ```
 
 Place the toolbar outside the editor.
@@ -43,6 +35,54 @@ let toolbar = new EditorToolbar({ editor, holder: 'toolbar' });
 The toolbar shows only controls supported by the registered tools. Keep inline tools enabled so Editor.js preserves
 their markup when saving. The top toolbar hides the floating inline toolbar for this editor by default.
 Pass `hideInlineToolbar: false` to show both.
+
+## Share one toolbar between editors
+
+Give each document its own Editor.js instance. Mount the toolbar once, outside both editors.
+Use `focusin` to switch on mouse clicks and keyboard navigation. The host decides when to switch.
+
+```html
+<div id="toolbar"></div>
+<div id="journal"></div>
+<div id="planner"></div>
+```
+
+```js
+import EditorJS from '@editorjs/editorjs';
+import EditorToolbar from 'editorjs-top-toolbar';
+import 'editorjs-top-toolbar/style.css';
+
+const documents = ['journal', 'planner'].map((id) => {
+  const holder = document.getElementById(id);
+  return { holder, editor: new EditorJS({ holder, inlineToolbar: true }) };
+});
+
+await Promise.all(documents.map(({ editor }) => editor.isReady));
+const toolbar = new EditorToolbar({ holder: 'toolbar', editor: documents[0].editor });
+
+for (const { holder, editor } of documents) {
+  holder.addEventListener('focusin', () => toolbar.setEditor(editor));
+}
+
+async function saveActiveDocument() {
+  return toolbar.getEditor().save();
+}
+```
+
+- `await toolbar.setEditor(editor)` waits for `editor.isReady` and returns `true` when the requested instance is
+  active. Passing the active instance again keeps its selection and controls. Switching leaves keyboard focus in place.
+- `toolbar.getEditor()` synchronously returns the active instance. It keeps returning the previous editor while
+  a switch is pending and returns `null` after `toolbar.destroy()`.
+- The latest request wins. A superseded request or a call on a destroyed toolbar resolves to `false`.
+  An invalid target, a failed initialization or an editor already bound to another toolbar rejects the request
+  and leaves the current editor attached. Both editors and the toolbar must share a document.
+- Switching closes open panels, clears saved ranges and updates tools, shortcuts and read-only state.
+  Undo and redo follow each Editor.js instance. Use the `editor` passed to a [custom action](#custom-actions-and-controls)
+  to edit the document that started it.
+
+For nested editors, handle `focusin` at the closest editor holder only. For a lazily created editor,
+pass the instance to `setEditor` as soon as you create it. The [demo source](https://github.com/lencys/editorjs-top-toolbar/blob/main/demo.js) also shows how to
+refresh a JSON preview after a successful switch.
 
 ## Optional tools
 
@@ -188,7 +228,8 @@ use the [external dropdown API](#external-dropdowns).
 
 ## Options and lifecycle
 
-- `holder` accepts a DOM element or its ID. Set `root` to identify the editor container explicitly.
+- `holder` accepts a DOM element or its ID. Set `root` to identify the initial editor container explicitly.
+  The toolbar finds subsequent roots from the target editor's first block.
 - Set `sticky: false` for normal document flow or use `--ett-top` on the holder to offset a sticky header.
 - `labels` is optional. Use it for shared translations such as `toolbar`, `header1`, `apply`, `unlink` and `invalidLink`.
   Set `label` on the item for an individual button. `paletteLabels` goes to the color palette.
@@ -197,7 +238,8 @@ use the [external dropdown API](#external-dropdowns).
 - Use arrow keys, Home and End inside the toolbar. Escape closes a popup. Ctrl or Cmd with B, I or U formats selected
   text. Ctrl or Cmd with Z undoes a command. Add Shift to redo.
 
-The toolbar hides in read-only mode. When removing an editor, call `toolbar.destroy()` before `editor.destroy()`.
+The toolbar hides in read-only mode. Before destroying the active editor, switch to another editor or call
+`toolbar.destroy()`. The toolbar leaves the Editor.js instances under the host's control.
 
 ## Saved selections
 
@@ -277,8 +319,6 @@ let toolbar = new EditorToolbar({
   promise for asynchronous edits. The toolbar handles read-only mode and records the edit as one undo step.
 - Define one command per key. A command on a built-in key replaces its action, including any popup,
   for this toolbar instance. Omit `command` to change presentation only.
-- **Migrating from 0.1.1** — Move each handler from the removed top-level `commands` option to its item's
-  `command` property. A string such as `'bold'` still uses the built-in action.
 
 ### Custom renderer
 
@@ -289,8 +329,11 @@ To replace the [default renderer](https://github.com/lencys/editorjs-top-toolbar
 | Method | Contract |
 | --- | --- |
 | `mount({ holder, groups, items, labels, sticky, menuKeys, onAction })` | Create the controls. Preserve selection on mousedown. Call `onAction(key, buttonElement, item)` for built-in actions and popups. The optional third argument passes per-item dropdown settings. |
+| `setItems(options)` (optional) | Replace the controls when a switch changes the supported groups. Receives the same options as `mount`. Without this method the toolbar calls `destroy` and `mount` for changed groups. |
 | `update({ hidden, textStyle, enabled, pressed })` | Update the controls in place. The two state maps use command keys. |
 | `destroy()` | Remove the controls and their listeners. |
+
+When the button groups stay the same, switching editors reuses the existing controls and calls `update`.
 
 ## Local development
 

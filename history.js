@@ -79,17 +79,18 @@ export default class History {
    * Record a command as one edit, even when it affects multiple blocks.
    * @param {Function} callback Command receiving the saved active block when available.
    * @param {object} [block] Active Editor.js block.
+   * @param {AbortSignal} signal Released when the toolbar leaves this editor.
    * @returns {Promise<unknown>} Command result, or false if invalidated before execution.
    */
-  async record(callback, block) {
+  async record(callback, block, signal) {
     if (!this.#limit) return callback();
 
     let generation = this.#generation;
     let { state: before, selected } = await snapshot(this.#blocks, block);
-    if (generation !== this.#generation) return false;
+    if (signal.aborted || generation !== this.#generation) return false;
 
     let result = await callback(selected);
-    if (generation !== this.#generation) return result;
+    if (signal.aborted || generation !== this.#generation) return result;
 
     let { state: after } = await snapshot(this.#blocks);
     if (generation !== this.#generation) return result;
@@ -113,16 +114,17 @@ export default class History {
   /**
    * Restore a snapshot only while the live document matches the current history entry.
    * @param {'undo'|'redo'} direction Requested history step.
+   * @param {AbortSignal} signal Cancel before render. Once started, render must update the history position.
    * @returns {Promise<boolean>} Whether the restore completed without invalidation.
    */
-  async restore(direction) {
+  async restore(direction, signal) {
     let position = this.#position + (direction === 'undo' ? -1 : 1);
 
     if (position < 0 || position >= this.#states.length) return false;
 
     let generation = this.#generation;
     let { state } = await snapshot(this.#blocks);
-    if (generation !== this.#generation) return false;
+    if (signal.aborted || generation !== this.#generation) return false;
 
     if (state !== this.#states[this.#position]) {
       this.clear();

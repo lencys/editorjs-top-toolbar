@@ -14,17 +14,21 @@ test.beforeAll(async () => {
       resolveDir: process.cwd(),
       contents: `
         import EditorJS from '@editorjs/editorjs';
+        import Header from '@editorjs/header';
         import EditorToolbar, { getSelectionState, formatSelection } from 'editorjs-top-toolbar';
+        window.Header = Header;
         window.getSelectionState = getSelectionState;
         window.formatSelection = formatSelection;
         import 'editorjs-top-toolbar/style.css';
 
         window.attach = (editor, holder, options) => new EditorToolbar({ editor, holder, ...options });
+        window.createEditor = (id, options) => new EditorJS({
+          holder: id,
+          data: { blocks: [{ type: 'paragraph', data: { text: id } }] },
+          ...options
+        });
         window.start = async (id, options) => {
-          const editor = new EditorJS({
-            holder: id,
-            data: { blocks: [{ type: 'paragraph', data: { text: id } }] }
-          });
+          const editor = window.createEditor(id);
           await editor.isReady;
           return { editor, toolbar: window.attach(editor, id + '-bar', options) };
         };
@@ -506,4 +510,250 @@ test('SEL-06 bold unifies adjacent runs and toggles off without moving the selec
     plain: 'One two three four',
     selection: 'One two three',
   });
+});
+
+test('SEL-07 one toolbar keeps its controls and isolates selections, shortcuts and undo', async ({ page }) => {
+  await page.evaluate(async () => {
+    window.first = await start('north', { root: 'north' });
+    window.southEditor = createEditor('south');
+    await southEditor.isReady;
+  });
+  const bar = page.getByRole('toolbar');
+  const bold = bar.getByRole('button', { name: 'Bold' });
+  const undo = bar.getByRole('button', { name: 'Undo' });
+  const button = await bold.elementHandle();
+  expect(await page.evaluate(() => first.toolbar.getEditor() === first.editor)).toBe(true);
+
+  await select(page, 'north');
+  await bold.click();
+  await expect(undo).toBeEnabled();
+  await expect(bold).toHaveAttribute('aria-pressed', 'true');
+  const saved = await page.evaluateHandle(() => first.toolbar.getRanges());
+  expect(await saved.evaluate((ranges) => ranges.map(String))).toEqual(['north']);
+  await bar.getByRole('button', { name: 'Link' }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+
+  await page.evaluate(async () => {
+    await first.toolbar.setEditor(southEditor);
+    await first.toolbar.setEditor(southEditor);
+  });
+  expect(await page.evaluate(() => first.toolbar.getEditor() === southEditor)).toBe(true);
+  expect(await bold.evaluate((current, original) => current === original, button)).toBe(true);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('#north .ett-editor')).toHaveCount(0);
+  await expect(page.locator('#south .ett-editor')).toHaveCount(1);
+  await expect(bold).toBeDisabled();
+  await expect(undo).toBeDisabled();
+  expect(await page.evaluate((ranges) => first.toolbar.run('bold', undefined, ranges), saved)).toBe(false);
+
+  await select(page, 'south');
+  await expect(bold).toBeEnabled();
+  await page.keyboard.press('Control+i');
+  await expect(page.locator('#south i')).toHaveText('south');
+  await expect(undo).toBeEnabled();
+  await page.locator('#north .ce-paragraph').dispatchEvent('input');
+  await expect(undo).toBeEnabled();
+
+  await page.evaluate(() => first.toolbar.setEditor(first.editor));
+  await expect(page.locator('#north b')).toHaveText('north');
+  await undo.click();
+  await expect(page.locator('#north b')).toHaveCount(0);
+  await expect(page.locator('#south i')).toHaveText('south');
+  await page.evaluate(() => first.toolbar.setEditor(southEditor));
+  await undo.click();
+  await expect(page.locator('#south i')).toHaveCount(0);
+  await expect(page.locator('.ce-paragraph')).toHaveText(['north', 'south']);
+});
+
+test('SEL-07 switching during undo preserves redo and cancels queued commands', async ({ page }) => {
+  await page.evaluate(async () => {
+    window.first = await start('north');
+    window.southEditor = createEditor('south');
+    await southEditor.isReady;
+  });
+  await select(page, 'north');
+  await page.locator('#north-bar [data-action="bold"]').click();
+  await expect(page.locator('#north-bar [data-action="undo"]')).toBeEnabled();
+  const result = await page.evaluate(async () => {
+    const { editor, toolbar } = first;
+    const block = editor.blocks.getBlockByIndex(0).holder;
+    const removed = new MutationObserver(() => {
+      if (block.isConnected) return;
+      removed.disconnect();
+      toolbar.setEditor(southEditor);
+    });
+    removed.observe(block.parentNode, { childList: true });
+
+    const undo = toolbar.run('undo');
+    const queued = toolbar.run('redo');
+    return [await undo, await queued, toolbar.getEditor() === southEditor];
+  });
+  expect(result).toEqual([true, false, true]);
+  await expect(page.locator('#north b')).toHaveCount(0);
+  await expect(page.locator('#north-bar [data-action="redo"]')).toBeDisabled();
+  await page.evaluate(() => first.toolbar.setEditor(first.editor));
+  await page.locator('#north-bar [data-action="redo"]').click();
+  await expect(page.locator('#north b')).toHaveText('north');
+  await expect(page.locator('#south b')).toHaveCount(0);
+});
+
+test('SEL-08 setEditor waits for readiness and updates read-only state and tool options', async ({ page }) => {
+  await page.evaluate(async () => {
+    window.first = await start('north');
+    window.southEditor = createEditor('south', {
+      readOnly: true,
+      tools: { header: { class: Header, config: { levels: [2], defaultLevel: 2 } } },
+    });
+    await first.toolbar.setEditor(southEditor);
+  });
+  const style = page.locator('#north-bar [data-action="textStyle"]');
+  await expect(page.locator('#north-bar [role="toolbar"]')).toBeHidden();
+  await page.evaluate(() => southEditor.readOnly.toggle(false));
+  await select(page, 'south');
+  await style.click();
+  const menu = page.getByRole('dialog');
+  await expect(menu.getByRole('button')).toHaveText(['Paragraph', 'Heading 2']);
+  await menu.getByRole('button', { name: 'Heading 2' }).click();
+  await expect(page.locator('#south h2')).toHaveText('south');
+  await page.evaluate(() => first.toolbar.setEditor(first.editor));
+  await expect(style).toHaveCount(0);
+  await expect(page.locator('#north .ce-paragraph')).toHaveText('north');
+});
+
+test('SEL-09 invalid or occupied targets leave the current binding usable', async ({ page }) => {
+  await page.evaluate(async () => {
+    window.first = await start('north');
+    window.second = await start('south');
+  });
+  await select(page, 'north');
+  await expect(page.evaluate(() => first.toolbar.setEditor(null))).rejects.toThrow();
+  await expect(page.evaluate(() => first.toolbar.setEditor(second.editor))).rejects.toThrow();
+  expect(await page.evaluate(() => first.toolbar.getEditor() === first.editor)).toBe(true);
+  await page.locator('#north-bar [data-action="bold"]').click();
+  await expect(page.locator('#north b')).toHaveText('north');
+  await expect(page.locator('#south b')).toHaveCount(0);
+});
+
+test('SEL-09 a failed initialization or control factory preserves the current controls', async ({ page }) => {
+  await page.evaluate(async () => {
+    window.first = await start('north', {
+      createButton({ key }) {
+        if (key === 'textStyle') throw new Error('Unsupported style control');
+      },
+    });
+    window.southEditor = createEditor('south', { tools: { header: Header } });
+  });
+  await select(page, 'north');
+  await expect(
+    page.evaluate(() => first.toolbar.setEditor({ isReady: Promise.reject(new Error('Initialization failed')) })),
+  ).rejects.toThrow('Initialization failed');
+  await expect(page.evaluate(() => first.toolbar.setEditor(southEditor))).rejects.toThrow('Unsupported style control');
+  expect(await page.evaluate(() => first.toolbar.getEditor() === first.editor)).toBe(true);
+  await page.locator('#north-bar [data-action="bold"]').click();
+  await expect(page.locator('#north b')).toHaveText('north');
+});
+
+for (const destroy of [false, true]) {
+  const reason = destroy ? 'destroying the toolbar' : 'reselecting the current editor';
+  test('SEL-09 ' + reason + ' cancels a pending switch', async ({ page }) => {
+    await page.evaluate(async (destroy) => {
+      window.first = await start('north');
+      const southEditor = createEditor('south');
+      const pending = first.toolbar.setEditor(southEditor);
+      if (destroy) first.toolbar.destroy();
+      else await first.toolbar.setEditor(first.editor);
+      window.switched = await pending;
+      await southEditor.isReady;
+      window.replacement = attach(southEditor, 'south-bar');
+    }, destroy);
+    expect(await page.evaluate(() => switched)).toBe(false);
+    await expect(page.locator('#north-bar [role="toolbar"]')).toHaveCount(destroy ? 0 : 1);
+    if (!destroy) expect(await page.evaluate(() => first.toolbar.getEditor() === first.editor)).toBe(true);
+    await select(page, 'south');
+    await page.locator('#south-bar [data-action="bold"]').click();
+    await expect(page.locator('#south b')).toHaveText('south');
+  });
+}
+
+test('SEL-10 a nested editor owns its selection, shortcuts and custom commands', async ({ page }) => {
+  await page.evaluate(async () => {
+    window.calls = [];
+    window.first = await start('north', {
+      historyLimit: 0,
+      items: [
+        [
+          'bold',
+          {
+            key: 'inspect',
+            command({ editor, toolbar, block, ranges }) {
+              calls.push([toolbar.getEditor() === editor, editor === child, block.name, ranges.map(String)]);
+            },
+          },
+        ],
+      ],
+    });
+    const holder = document.createElement('div');
+    holder.id = 'nested';
+    first.editor.blocks.getBlockByIndex(0).holder.querySelector('.ce-block__content').append(holder);
+    window.child = createEditor('nested');
+    await child.isReady;
+  });
+  const bar = page.locator('#north-bar');
+  const bold = bar.locator('[data-action="bold"]');
+  await select(page, 'nested');
+  await expect(bold).toBeDisabled();
+  await page.evaluate(() => first.toolbar.setEditor(child));
+  await expect(bold).toBeEnabled();
+  await bar.locator('[data-action="inspect"]').click();
+  expect(await page.evaluate(() => calls)).toEqual([[true, true, 'paragraph', ['nested']]]);
+  await page.keyboard.press('Control+b');
+  await expect(page.locator('#nested b')).toHaveText('nested');
+  const result = await page.evaluate(async () => {
+    const { editor, toolbar } = first;
+    const ranges = toolbar.getRanges();
+    await toolbar.setEditor(editor);
+    const crossing = document.createRange();
+    crossing.selectNodeContents(editor.blocks.getBlockByIndex(0).holder);
+    return [
+      toolbar.getRanges().length,
+      await toolbar.run('inspect', null, ranges),
+      await toolbar.run('inspect', null, [crossing]),
+      calls.length,
+    ];
+  });
+  expect(result).toEqual([0, false, false, 1]);
+  await expect(bold).toBeDisabled();
+  await expect(page.locator('#north .ce-paragraph').first()).toHaveText('north');
+});
+
+test('SEL-10 a delayed item command cannot unlock or retarget the next editor', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const pending = new Map();
+    const { editor: north, toolbar } = await start('north', {
+      historyLimit: 0,
+      items: [
+        [
+          {
+            key: 'wait',
+            command({ editor }) {
+              if (pending.has(editor)) throw new Error('Command already running');
+              return new Promise((resolve) => pending.set(editor, resolve));
+            },
+          },
+        ],
+      ],
+    });
+    const south = createEditor('south');
+    const previous = toolbar.run('wait');
+    await toolbar.setEditor(south);
+    const current = toolbar.run('wait');
+    pending.get(north)();
+    const cancelled = await previous;
+    const stillBusy = await toolbar.run('wait');
+    pending.get(south)();
+    const completed = await current;
+    toolbar.destroy();
+    return [cancelled, stillBusy, completed, toolbar.getEditor(), await toolbar.setEditor(north)];
+  });
+  expect(result).toEqual([false, false, true, null, false]);
 });

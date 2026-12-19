@@ -15,6 +15,28 @@ const editable = '[contenteditable="true"],[contenteditable=""]';
 const formatting = Object.values(marks).join(',');
 
 /**
+ * Keep nested editors outside the parent's saved selection.
+ * @param {HTMLElement} root Active Editor.js root.
+ * @param {Range} range Browser range to check.
+ * @returns {boolean} Whether the selection belongs exclusively to this editor.
+ */
+export function ownsRange(root, range) {
+  for (let node of [range.startContainer, range.endContainer]) {
+    let element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+    if (element?.closest('.codex-editor') !== root) return false;
+  }
+
+  let container = range.commonAncestorContainer;
+  if (container.nodeType === Node.ELEMENT_NODE) {
+    for (let nested of container.querySelectorAll('.codex-editor')) {
+      if (range.intersectsNode(nested)) return false;
+    }
+  }
+
+  return true;
+}
+
+/**
  * Capture editable ranges before a toolbar button or menu takes focus.
  * @param {HTMLElement} root Editor container.
  * @returns {{el: Element, ranges: Range[], caret: Range|null}|null} A caret has no selected ranges.
@@ -24,13 +46,12 @@ export function capture(root) {
 
   if (!selection?.rangeCount) return null;
 
-  if (!root.contains(selection.anchorNode) || !root.contains(selection.focusNode)) return null;
-
   let range = selection.getRangeAt(0);
+  if (!ownsRange(root, range)) return null;
   let el =
     range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentElement;
 
-  if (!el.closest('.ce-block')) return null;
+  if (el.closest('.ce-block')?.closest('.codex-editor') !== root) return null;
 
   let field = el.closest(editable);
   let ranges = selection.isCollapsed ? [] : selectionRanges(field?.contains(range.endContainer) ? field : root);
