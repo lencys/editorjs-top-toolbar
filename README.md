@@ -136,11 +136,12 @@ Each row represents one button group. Pass `items` to choose or reorder groups, 
 | `textStyle` | Switch between a paragraph and the configured heading levels. |
 | `bold`, `italic`, `underline`, `moreFormatting`, `colorPalette`, `clearFormatting` | Format selected text across editable fields. Clear removes inline marks, colors and links. |
 | `unorderedList`, `orderedList`, `checklist`, `alignment` | Convert the first selected block to a list, change list style or align it. Register the alignment tune in read-only views too. |
-| `link`, `table`, `delimiter` | Add or remove a link, insert a two-by-two table or add a divider. Links accept HTTP, HTTPS and mailto URLs. |
+| `link`, `table`, `delimiter` | Add or remove a link, insert a table using the registered tool settings or add a divider. Links accept HTTP, HTTPS and mailto URLs. |
 | `undo`, `redo` | Undo or redo consecutive toolbar commands. |
 
 Use `strikethrough`, `inlineCode`, `superscript` and `subscript` as individual buttons or group them under
-`moreFormatting`. Use `insert` to group the table and divider controls.
+`moreFormatting`. Use `insert` to group the table and divider controls. Add `indent` and `outdent` for lists.
+These commands use the list tool's Tab and Shift+Tab behavior.
 
 ## Custom buttons, icons and dropdowns
 
@@ -240,6 +241,56 @@ use the [external dropdown API](#external-dropdowns).
 
 The toolbar hides in read-only mode. Before destroying the active editor, switch to another editor or call
 `toolbar.destroy()`. The toolbar leaves the Editor.js instances under the host's control.
+
+## Use the commands with your own controls
+
+You can mount a [custom renderer](#custom-actions-and-controls) or pass `renderer: null` to keep the native
+Editor.js controls and use the same commands from another surface. In this mode the toolbar needs no holder.
+This example assumes that the editor has the Header and Table tools and that the host provides a button.
+
+```js
+const commands = new EditorToolbar({
+  editor,
+  renderer: null,
+  historyLimit: 0,
+  singleBlock: true,
+  allowCaret: true,
+  insertions: { table: { withHeadings: false, content: [['', ''], ['', '']] } },
+  ownsControl: (node) => node === button,
+  onStateChange: ({ hidden, enabled }) => {
+    button.disabled = hidden || !enabled.textStyle;
+  },
+  async onCommand({ editor }, execute) {
+    const before = await editor.save();
+    const result = await execute();
+    if (result !== false) recordEdit(before, await editor.save());
+    return result;
+  },
+});
+
+button.addEventListener('click', () => commands.run('textStyle', 'header2'));
+```
+
+- Omit `onCommand` and `historyLimit` for built-in history. A host that owns history supplies its own
+  `recordEdit`. The hook receives `{ key, value, editor, block, signal }` and a function that runs the validated
+  edit. Call it once and return its result. The signal aborts when the toolbar switches editors or is destroyed.
+  For nested editors, save the parent document in this hook to keep one undo step per change.
+- `ownsControl(node)` identifies external panels in the event path. Read `state` or subscribe with
+  `onStateChange(state)`. Use `captureSelection()` to save the current selection, `range` to read it,
+  `restoreSelection()` to return focus and `clearSelection()` to forget it. `getLink()` expands a caret
+  inside a link and returns `{ href, canUnlink }`. Save `getRanges()` before opening a modal and pass
+  those ranges to `run('link', url, ranges)` or `run('link', null, ranges)` after it closes.
+- `insertions` maps block names to initial data. The plugin checks the active editor's registered tools
+  before running `run('insert', name)`. Use `disabledTools` to exclude individual tools or commands.
+  A custom renderer can keep an unavailable button visible with `alwaysVisible: true` and use
+  `enabled[key]` to disable it. For a menu of independent actions, provide `options` with their command keys.
+- `allowCaret: true` enables typing styles at the caret. `singleBlock: true` disables block conversions,
+  alignment and links across blocks. Inline formatting can still span several blocks.
+- `inlineTools` maps command keys to registered inline tool names, for example
+  `{ colorPalette: 'color', subscript: 'subscript' }`. Use `formatOptions` to configure the saved markup,
+  for example `{ defaults: { preserveLinks: true }, subscript: { className: 'cdx-subscript' } }`.
+  Each command accepts the options of `formatSelection`. A custom link form can supply its URL policy as
+  `formatOptions.link.validate(url)`.
 
 ## Saved selections
 

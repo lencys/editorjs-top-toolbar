@@ -39,7 +39,7 @@ export function ownsRange(root, range) {
 /**
  * Capture editable ranges before a toolbar button or menu takes focus.
  * @param {HTMLElement} root Editor container.
- * @returns {{el: Element, ranges: Range[], caret: Range|null}|null} A caret has no selected ranges.
+ * @returns {{el: Element, ranges: Range[], range: Range|null}|null} A caret has no selected ranges.
  */
 export function capture(root) {
   let selection = root.ownerDocument.getSelection();
@@ -55,7 +55,19 @@ export function capture(root) {
 
   let field = el.closest(editable);
   let ranges = selection.isCollapsed ? [] : selectionRanges(field?.contains(range.endContainer) ? field : root);
-  return { el, ranges, caret: field && range.collapsed ? range.cloneRange() : null };
+  ranges = ranges.filter((part) => {
+    let node = part.startContainer;
+    let input = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+    return (
+      !input.closest('[hidden]') &&
+      part
+        .toString()
+        .replace(/[\u200B\uFEFF]/g, '')
+        .trim()
+    );
+  });
+
+  return { el, ranges, range: field || ranges.length ? range.cloneRange() : null };
 }
 
 /**
@@ -244,7 +256,7 @@ export function formatSelection(ranges, key, options = {}) {
  * @throws {TypeError} For unsupported link destinations.
  */
 export function format(parts, key, value, options = {}) {
-  if (key === 'link' && value !== null && !validLink(value)) throw new TypeError('Invalid link');
+  if (key === 'link' && value !== null && !(options.validate ?? validLink)(value)) throw new TypeError('Invalid link');
 
   let selector = marks[key];
   let matches = (el) => el.matches(selector);
@@ -307,6 +319,18 @@ export function format(parts, key, value, options = {}) {
       if (template.isEqualNode(next?.cloneNode(false))) {
         mark.append(...next.childNodes);
         next.remove();
+      }
+    }
+  }
+
+  // Older strikethrough tools stored spans. Preserve the unselected edges when saving with a newer tool.
+  if (key === 'strikethrough' && options.className) {
+    for (let field of fields) {
+      for (let legacy of field.querySelectorAll('span.cdx-strikethrough, strike')) {
+        let mark = field.ownerDocument.createElement('s');
+        mark.className = options.className;
+        mark.append(...legacy.childNodes);
+        legacy.replaceWith(mark);
       }
     }
   }

@@ -179,3 +179,52 @@ follow that document. A parent cannot format a nested selection. An earlier comm
 editor's state. Destruction releases the active editor. Mobile block controls leave the next block readable.
 
 **Cleanup** — Close the isolated pages.
+
+## SEL-11 · Use configured block data only where the tool is registered
+
+**Goal** — Share an insertion menu between editors with different block tools.
+
+**Prerequisites** — An editor with Header and Table, a second editor with neither tool and one shared toolbar.
+
+**Steps**
+
+1. Configure a level-three heading and a three-by-three table as insertions.
+2. Select the first paragraph. Insert the heading from the menu command and the table by key.
+3. Switch to the second editor and repeat both commands.
+
+**Expected result** — The first editor contains the configured heading and nine table cells. Both calls in the
+second editor return false and leave the document intact.
+
+**Cleanup** — Close the isolated page.
+
+## SEL-12 · Run a built-in command without mounting controls
+
+**Goal** — Allow a host to record one edit around a built-in command while keeping the native editor UI.
+
+**Prerequisites** — A toolbar with no renderer, no internal history and a host command hook.
+
+**Steps**
+
+1. Capture the paragraph selection, clear the browser selection and restore it from the toolbar.
+2. Run Bold. Record the saved paragraph before and after the command inside the hook.
+3. Request an unsupported command and destroy the toolbar.
+
+**Expected result** — The toolbar restores the selected text and mounts no controls. The hook runs once, records the
+plain and bold versions of the same paragraph, and skips the rejected command.
+
+**Cleanup** — Close the isolated page.
+
+## SEL-13 · Restrict block operations across a selection
+
+**Goal** — Check that an external control follows the same permissions as the command API.
+
+**Steps**
+
+1. Enable single-block conversions on an editor with two paragraphs and the Header tool. Disable italic.
+2. Select both paragraphs, move focus to an external button and try to change the selection to a heading.
+3. Apply bold, clear formatting, then place the caret in one paragraph.
+
+**Expected result** — Both paragraphs keep their types. Italic stays unavailable. Bold applies to both paragraphs.
+Clearing keeps the link required by the host. A caret enables typing styles and the heading control again.
+
+**Cleanup** — Close the isolated page.

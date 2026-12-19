@@ -15,8 +15,10 @@ test.beforeAll(async () => {
       contents: `
         import EditorJS from '@editorjs/editorjs';
         import Header from '@editorjs/header';
+        import Table from '@editorjs/table';
         import EditorToolbar, { getSelectionState, formatSelection } from 'editorjs-top-toolbar';
         window.Header = Header;
+        window.Table = Table;
         window.getSelectionState = getSelectionState;
         window.formatSelection = formatSelection;
         import 'editorjs-top-toolbar/style.css';
@@ -756,4 +758,109 @@ test('SEL-10 a delayed item command cannot unlock or retarget the next editor', 
     return [cancelled, stillBusy, completed, toolbar.getEditor(), await toolbar.setEditor(north)];
   });
   expect(result).toEqual([false, false, true, null, false]);
+});
+
+test('SEL-11 configured insertions follow the active editor tools', async ({ page }) => {
+  await page.evaluate(async () => {
+    const editor = createEditor('north', { tools: { header: Header, table: Table } });
+    await editor.isReady;
+    window.shared = attach(editor, 'north-bar', {
+      items: [['insert']],
+      insertions: {
+        header: { level: 3, text: 'Schedule' },
+        table: { withHeadings: false, content: Array.from({ length: 3 }, () => ['', '', '']) },
+      },
+    });
+  });
+  await select(page, 'north');
+  expect(await page.evaluate(() => shared.run('insert', 'header'))).toBe(true);
+  await expect(page.locator('#north h3')).toHaveText('Schedule');
+  expect(await page.evaluate(() => shared.run('table'))).toBe(true);
+  await expect(page.locator('#north .tc-cell')).toHaveCount(9);
+
+  await page.evaluate(() => shared.setEditor(createEditor('south')));
+  await select(page, 'south');
+  expect(await page.evaluate(() => shared.run('insert', 'header'))).toBe(false);
+  expect(await page.evaluate(() => shared.run('table'))).toBe(false);
+  await expect(page.locator('#south .ce-block')).toHaveText(['south']);
+});
+
+test('SEL-12 a headless toolbar restores the selection and runs one host transaction', async ({ page }) => {
+  await page.evaluate(async () => {
+    const editor = createEditor('north');
+    await editor.isReady;
+    window.calls = [];
+    window.shared = attach(editor, undefined, {
+      renderer: null,
+      historyLimit: 0,
+      async onCommand({ key, editor }, execute) {
+        const before = await editor.save();
+        const result = await execute();
+        const after = await editor.save();
+        calls.push([key, before.blocks[0].data.text, after.blocks[0].data.text]);
+        return result;
+      },
+    });
+  });
+  await expect(page.getByRole('toolbar')).toHaveCount(0);
+  await select(page, 'north');
+  const selection = await page.evaluate(() => {
+    shared.captureSelection();
+    getSelection().removeAllRanges();
+    const saved = shared.range.toString();
+    shared.restoreSelection();
+    return [saved, getSelection().toString()];
+  });
+  expect(selection).toEqual(['north', 'north']);
+  expect(await page.evaluate(() => shared.run('bold'))).toBe(true);
+  expect(await page.evaluate(() => shared.run('unsupported'))).toBe(false);
+  expect(await page.evaluate(() => calls)).toEqual([['bold', 'north', '<b>north</b>']]);
+  await page.evaluate(() => shared.destroy());
+});
+
+test('SEL-13 external controls respect block boundaries, tool restrictions and clearing policy', async ({ page }) => {
+  await page.evaluate(async () => {
+    const editor = createEditor('north', {
+      tools: { header: Header },
+      data: {
+        blocks: [
+          { type: 'paragraph', data: { text: '<a href="https://example.org">One</a>' } },
+          { type: 'paragraph', data: { text: 'Two' } },
+        ],
+      },
+    });
+    await editor.isReady;
+    const button = document.createElement('button');
+    document.body.append(button);
+    window.shared = attach(editor, null, {
+      renderer: null,
+      singleBlock: true,
+      allowCaret: true,
+      disabledTools: ['italic'],
+      ownsControl: (node) => node === button,
+      formatOptions: { defaults: { preserveLinks: true } },
+    });
+    const [one, two] = document.querySelectorAll('#north .ce-paragraph');
+    one.focus();
+    getSelection().setBaseAndExtent(one, 0, two, 1);
+    shared.refresh();
+    button.focus();
+  });
+  expect(await page.evaluate(() => shared.state.textStyle)).toBe('mixed');
+  expect(await page.evaluate(() => shared.run('textStyle', 'header2'))).toBe(false);
+  expect(await page.evaluate(() => shared.run('italic'))).toBe(false);
+  expect(await page.evaluate(() => shared.run('bold'))).toBe(true);
+  await expect(page.locator('#north b')).toHaveText(['One', 'Two']);
+  await page.evaluate(() => shared.run('clearFormatting'));
+  await expect(page.locator('#north b')).toHaveCount(0);
+  await expect(page.locator('#north a')).toHaveText('One');
+  await page.locator('#north .ce-paragraph').last().click();
+  await expect
+    .poll(() => page.evaluate(() => shared.state.enabled))
+    .toMatchObject({
+      textStyle: true,
+      bold: true,
+      italic: false,
+      clearFormatting: false,
+    });
 });

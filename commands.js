@@ -1,5 +1,5 @@
 import { applyColor } from 'editorjs-color-palette';
-import { format, fragments, marks, markState } from './selection.js';
+import { format, fragments, marks, markState, validLink } from './selection.js';
 
 export const labels = {
   toolbar: 'Text formatting',
@@ -28,6 +28,8 @@ export const labels = {
   unorderedList: 'Bulleted list',
   orderedList: 'Numbered list',
   checklist: 'Checklist',
+  indent: 'Increase indent',
+  outdent: 'Decrease indent',
   alignment: 'Text alignment',
   left: 'Align left',
   center: 'Center',
@@ -49,14 +51,14 @@ export const defaultItems = [
 
 export const lists = { unorderedList: 'unordered', orderedList: 'ordered', checklist: 'checklist' };
 const extra = ['strikethrough', 'inlineCode', 'superscript', 'subscript'];
-const insertions = ['table', 'delimiter'];
+const caretActions = ['bold', 'italic', 'underline', 'superscript', 'subscript', 'link'];
+const editable = '[contenteditable="true"],[contenteditable=""]';
 const inline = {
   bold: 'bold',
   italic: 'italic',
   underline: 'underline',
   link: 'link',
   colorPalette: 'colors',
-  moreFormatting: 'marks',
   ...Object.fromEntries(extra.map((key) => [key, 'marks'])),
 };
 
@@ -65,16 +67,19 @@ const alignments = ['left', 'center', 'right'];
 /**
  * Build menus from the tools and heading levels configured on this editor.
  * @param {Map} tools Registered block tools.
+ * @param {object} [insertions] Additional block names and initial data.
+ * @param {Set} [disabledTools] Tool names excluded by the host.
  * @returns {Record<string, string[]>} Allowed values for each menu.
  */
-export function menus(tools) {
+export function menus(tools, insertions = {}, disabledTools = new Set()) {
   let levels = tools.get('header')?.settings.levels ?? [1, 2, 3, 4, 5, 6];
+  let names = new Set(['table', 'delimiter', ...Object.keys(insertions)]);
 
   return {
     textStyle: ['paragraph', ...levels.map((level) => 'header' + level)],
     moreFormatting: extra,
     alignment: alignments,
-    insert: insertions.filter((key) => tools.has(key)),
+    insert: [...names].filter((key) => tools.has(key) && !disabledTools.has(key)),
   };
 }
 
@@ -85,28 +90,33 @@ export function menus(tools) {
  * @returns {object[][]} Nonempty groups in the requested order.
  */
 export function groupsFor(toolbar, items) {
-  let { tools, itemCommands, menus } = toolbar;
+  let { tools, itemCommands, menus, disabledTools } = toolbar;
   let available = new Set(['clearFormatting', 'undo', 'redo', ...itemCommands.keys(), ...menus.insert]);
 
-  if (tools.has('header')) available.add('textStyle');
+  if (tools.has('header') && !disabledTools.has('header')) available.add('textStyle');
 
-  if (tools.has('list')) Object.keys(lists).forEach((key) => available.add(key));
+  if (tools.has('list') && !disabledTools.has('list')) {
+    for (let key of [...Object.keys(lists), 'indent', 'outdent']) available.add(key);
+  }
 
   if (menus.insert.length) available.add('insert');
 
   for (let tool of tools.values()) {
     if (tool.tunes.has('alignment')) available.add('alignment');
 
-    for (let [key, name] of Object.entries(inline)) {
-      if (tool.inlineTools.has(name)) available.add(key);
+    for (let [key, fallback] of Object.entries(inline)) {
+      let name = toolbar.inlineTools[key] ?? fallback;
+      if (!disabledTools.has(name) && tool.inlineTools.has(name)) available.add(key);
     }
   }
+
+  if (extra.some((key) => available.has(key))) available.add('moreFormatting');
 
   return items
     .map((group) =>
       group
         .map((item) => (typeof item === 'string' ? { key: item } : item))
-        .filter(({ key }) => available.has(key))
+        .filter(({ key, alwaysVisible }) => (alwaysVisible || available.has(key)) && !disabledTools.has(key))
         .map((item) => ({
           ...item,
           label: item.label ?? toolbar.labels[item.key] ?? item.key,
@@ -118,30 +128,69 @@ export function groupsFor(toolbar, items) {
 }
 
 /**
+ * Keep block conversions inside one block when requested by the host.
+ * @param {object} context Active selection and first block.
+ * @returns {boolean} Whether a block action can target the first block.
+ */
+function singleTarget({ toolbar, block, range, ranges }) {
+  let end = ranges.at(-1)?.endContainer ?? range?.endContainer;
+  return !toolbar.singleBlock || !end || !!block?.holder.contains(end);
+}
+
+/**
  * Require inline tools on every selected block. Block actions use the first one.
  * @param {object} context Host, selected tools, first block and text slices.
  * @returns {Record<string, boolean>} Commands applicable to this selection.
  */
-export function enabledControls({ toolbar, block, selected, parts }) {
-  let { tools, itemCommands, history } = toolbar;
-  let isText = block?.name === 'paragraph' || block?.name === 'header';
-  let supportsListsAndAlignment = isText || block?.name === 'list';
+export function enabledControls(context) {
+  let { toolbar, block, selected, parts, caret, ranges } = context;
+  let { tools, itemCommands, history, disabledTools } = toolbar;
+  let tool = tools.get(block?.name);
+  let single = singleTarget(context);
+  let isText =
+    ['paragraph', 'header'].includes(block?.name) ||
+    (block?.name === 'code' && typeof tool?.conversionConfig?.export === 'function');
+  let list =
+    single && tools.has('list') && !disabledTools.has('list') && (isText || ['quote', 'list'].includes(block?.name));
+  let indent = list && block.name === 'list' && !!(caret || ranges.length);
   let enabled = {
     undo: history.canUndo,
     redo: history.canRedo,
     clearFormatting: parts.length > 0,
-    textStyle: isText && tools.has('header'),
-    alignment: supportsListsAndAlignment && tools.get(block.name).tunes.has('alignment'),
+    textStyle: single && isText && tools.has('header') && !disabledTools.has('header'),
+    alignment:
+      single && ['paragraph', 'header', 'list', 'table', 'quote'].includes(block?.name) && tool.tunes.has('alignment'),
+    indent,
+    outdent: indent,
     insert: toolbar.menus.insert.length > 0,
   };
 
-  for (let [key, tool] of Object.entries(inline)) {
-    enabled[key] = parts.length > 0 && selected.every((type) => type?.inlineTools.has(tool));
+  for (let [key, fallback] of Object.entries(inline)) {
+    let name = toolbar.inlineTools[key] ?? fallback;
+    enabled[key] =
+      !disabledTools.has(name) &&
+      (parts.length
+        ? selected.every((type) => type?.inlineTools.has(name))
+        : !!(toolbar.allowCaret && caret && caretActions.includes(key) && tool?.inlineTools.has(name)));
   }
 
-  for (let key of Object.keys(lists)) enabled[key] = tools.has('list') && supportsListsAndAlignment;
-  for (let key of insertions) enabled[key] = tools.has(key);
+  if (toolbar.singleBlock) {
+    enabled.link &&= single;
+    enabled.inlineCode &&= single && ranges.length === 1;
+  }
+
+  for (let key of Object.keys(lists)) enabled[key] = list;
+  for (let key of ['table', 'delimiter', ...Object.keys(toolbar.insertions)]) {
+    enabled[key] = toolbar.menus.insert.includes(key);
+  }
+  enabled.textColor = enabled.backgroundColor = enabled.colorPalette;
+  enabled.moreFormatting = extra.some((key) => enabled[key]);
   for (let key of itemCommands.keys()) enabled[key] = true;
+  for (let key of disabledTools) enabled[key] = false;
+
+  for (let [key, actions] of toolbar.commandGroups) {
+    if (!itemCommands.has(key)) enabled[key] = !disabledTools.has(key) && actions.some((action) => enabled[action]);
+  }
 
   return enabled;
 }
@@ -178,8 +227,12 @@ export function getSelectionState({ block, ranges = [], caret, parts = fragments
  * @returns {object} Renderer state.
  */
 export function controlState(context) {
+  let selection = getSelectionState(context);
+  if (!singleTarget(context)) selection.textStyle = 'mixed';
+  else if (context.block?.name === 'code') selection.textStyle = 'code';
+
   return {
-    ...getSelectionState(context),
+    ...selection,
     hidden: context.editor.readOnly.isEnabled,
     enabled: enabledControls(context),
   };
@@ -197,6 +250,7 @@ async function replaceBlock({ editor, toolbar, block }, type, data, saved) {
   let { blocks, sanitizer } = editor;
   let source = saved.data;
   let html = block.name === 'list' ? source.items[0].content : source.text;
+  if (block.name === 'code') html = toolbar.tools.get(block.name).conversionConfig.export(source);
   let text = sanitizer.clean(html, { br: true, ...toolbar.tools.get(type).baseSanitizeConfig });
 
   if (type === 'list') {
@@ -226,20 +280,28 @@ async function editBlock(key, value, context, saved) {
   let { block, editor } = context;
   let { blocks } = editor;
 
-  if (insertions.includes(key)) {
+  if (context.toolbar.menus.insert.includes(key)) {
     let index = block ? blocks.getBlockIndex(block.id) + 1 : blocks.getBlocksCount();
-    let data = {};
-
-    if (key === 'table') {
-      data.withHeadings = false;
-      data.content = [
-        ['', ''],
-        ['', ''],
-      ];
-    }
-
+    let data = structuredClone(context.toolbar.insertions[key] ?? {});
     return blocks.insert(key, data, undefined, index, true);
   }
+
+  if (key === 'indent' || key === 'outdent') {
+    let field = currentField(context);
+    if (!field) return false;
+    field.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Tab',
+        code: 'Tab',
+        bubbles: true,
+        cancelable: true,
+        shiftKey: key === 'outdent',
+      }),
+    );
+    return;
+  }
+
+  if (!block || (key !== 'alignment' && key !== 'textStyle' && !Object.hasOwn(lists, key))) return false;
 
   saved ??= await block.save();
   if (context.signal.aborted) return false;
@@ -259,16 +321,66 @@ async function editBlock(key, value, context, saved) {
     return;
   }
 
+  if (!Object.hasOwn(lists, key)) return false;
   let style = lists[key];
 
   if (block.name !== 'list') return replaceBlock(context, 'list', { style }, saved);
 
-  if (saved.data.style !== style) return blocks.update(block.id, { style }, saved.tunes);
+  if (saved.data.style !== style) {
+    let meta = style === 'ordered' ? { start: 1, counterType: 'numeric' } : {};
+    return blocks.update(block.id, { style, meta }, saved.tunes);
+  }
 
   // Toggling a list off must never discard additional or nested items.
   let { items } = saved.data;
 
   if (items.length === 1 && !items[0].items.length) return replaceBlock(context, 'paragraph', {}, saved);
+}
+
+/**
+ * Resolve the field owning a caret or the beginning of a selected run.
+ * @param {object} context Saved selection.
+ * @returns {HTMLElement|undefined} Editable field.
+ */
+function currentField({ caret, ranges }) {
+  let node = (ranges[0] ?? caret)?.startContainer;
+  let element = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
+  return element?.closest(editable);
+}
+
+/**
+ * Apply the browser's typing style at a restored caret.
+ * @param {string} key Inline command.
+ * @param {string|null} value Link destination.
+ * @param {object} context Saved selection and toolbar.
+ * @returns {boolean} Whether the browser accepted the command.
+ */
+function formatCaret(key, value, context) {
+  let field = currentField(context);
+  let selection = field?.ownerDocument.getSelection();
+  if (!selection?.isCollapsed || !field.contains(selection.anchorNode)) return false;
+
+  let { formatOptions } = context.toolbar;
+  if (key === 'link') {
+    if (value !== null && !(formatOptions.link?.validate ?? validLink)(value)) return false;
+    key = value === null ? 'unlink' : 'createLink';
+  }
+
+  // Browser index toggles recognize plain <sub> elements. Restore the tool's class afterwards.
+  let className = ['subscript', 'superscript'].includes(key) && formatOptions.subscript?.className;
+  if (className) {
+    for (let mark of field.querySelectorAll('.' + CSS.escape(className))) {
+      mark.classList.remove(className);
+      if (!mark.className) mark.removeAttribute('class');
+    }
+  }
+
+  let changed = field.ownerDocument.execCommand(key, false, value);
+  if (className) {
+    for (let mark of field.querySelectorAll('sub')) mark.classList.add(className);
+  }
+
+  return changed;
 }
 
 /**
@@ -287,11 +399,19 @@ export async function execute(key, value, context, saved) {
 
   if (key === 'textColor' || key === 'backgroundColor') return applyColor(ranges, key, value);
 
-  if (Object.hasOwn(marks, key) || key === 'clearFormatting') return format(parts, key, value);
+  if (Object.hasOwn(marks, key) || key === 'clearFormatting') {
+    if (!parts.length) return formatCaret(key, value, context);
+
+    let options = { ...toolbar.formatOptions.defaults, ...toolbar.formatOptions[key] };
+    return format(parts, key, value, options);
+  }
 
   let target = await editBlock(key, value, context, saved);
 
-  if (target && !context.signal.aborted && target.name !== 'delimiter') editor.caret.setToBlock(target.id, 'end');
+  let input = target?.holder?.querySelector(editable + ',textarea,input');
+  if (!context.signal.aborted && input?.closest('.codex-editor') === toolbar.root) {
+    editor.caret.setToBlock(target.id, 'end');
+  }
 
   return target;
 }

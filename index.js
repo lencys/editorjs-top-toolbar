@@ -103,17 +103,42 @@ export default class EditorToolbar {
     updateButton,
     renderer = new DefaultRenderer(),
     historyLimit,
-    hideInlineToolbar = true,
+    hideInlineToolbar = renderer !== null,
+    insertions = {},
+    inlineTools = {},
+    formatOptions = {},
+    disabledTools = [],
+    allowCaret = false,
+    singleBlock = false,
+    ownsControl,
+    onCommand,
+    onStateChange,
   }) {
     this.holder = element(holder);
 
     this.renderer = renderer;
+    this.insertions = insertions;
+    this.inlineTools = inlineTools;
+    this.formatOptions = formatOptions;
+    this.disabledTools = new Set(disabledTools);
+    this.allowCaret = allowCaret;
+    this.singleBlock = singleBlock;
+    this.ownsControl = ownsControl;
+    this.onCommand = onCommand;
+    this.onStateChange = onStateChange;
     this.items = items;
     this.historyLimit = historyLimit;
     this.hideInlineToolbar = hideInlineToolbar;
     this.itemCommands = new Map();
+    this.commandGroups = new Map();
 
     for (let item of items.flat()) {
+      if (item.alwaysVisible && Array.isArray(item.options)) {
+        this.commandGroups.set(
+          item.key,
+          item.options.filter(Boolean).map(({ key }) => key),
+        );
+      }
       if (typeof item === 'string' || item.command === undefined) continue;
 
       let { key, command } = item;
@@ -186,7 +211,7 @@ export default class EditorToolbar {
    * @returns {void}
    */
   #connect(editor, root) {
-    if (!editor?.blocks || !this.holder) {
+    if (!editor?.blocks || (this.renderer && !this.holder)) {
       throw new Error('Provide a ready Editor.js instance and a toolbar holder.');
     }
 
@@ -198,7 +223,10 @@ export default class EditorToolbar {
       throw new Error('The specified root must contain this Editor.js instance.');
     }
 
-    if (!target || target.contains(this.holder) || this.holder.ownerDocument !== target.ownerDocument) {
+    if (
+      !target ||
+      (this.holder && (target.contains(this.holder) || this.holder.ownerDocument !== target.ownerDocument))
+    ) {
       throw new Error('Mount the toolbar outside the Editor.js root in the same document.');
     }
 
@@ -206,10 +234,13 @@ export default class EditorToolbar {
 
     let history = this.#histories.get(editor) ?? new History(editor, this.historyLimit);
     let tools = new Map(editor.tools.getBlockTools().map((tool) => [tool.name, tool]));
-    let choices = menus(tools);
-    let { labels, itemCommands } = this;
+    let choices = menus(tools, this.insertions, this.disabledTools);
+    let { labels, itemCommands, inlineTools, disabledTools } = this;
     let panelKeys = new Set([...Object.keys(choices), 'link', 'colorPalette'].filter((key) => !itemCommands.has(key)));
-    let controls = groupsFor({ tools, menus: choices, panelKeys, labels, itemCommands }, this.items);
+    let controls = groupsFor(
+      { tools, menus: choices, panelKeys, labels, itemCommands, inlineTools, disabledTools },
+      this.items,
+    );
     let groups = controls.map((group) => group.map((item) => item.key));
     let layout = JSON.stringify(groups);
     if (this.layout !== layout) {
@@ -221,11 +252,11 @@ export default class EditorToolbar {
         menuKeys: Object.keys(choices).filter((key) => panelKeys.has(key)),
       };
 
-      if (this.keys && this.renderer.setItems) {
+      if (this.keys && this.renderer?.setItems) {
         this.renderer.setItems(options);
       } else {
-        if (this.keys) this.renderer.destroy();
-        this.renderer.mount(options);
+        if (this.keys) this.renderer?.destroy();
+        this.renderer?.mount(options);
       }
 
       this.keys = new Set(groups.flat());
@@ -259,9 +290,7 @@ export default class EditorToolbar {
     this.listeners.abort();
     this.observer.disconnect();
     this.popup.close();
-    this.ranges = [];
-    this.caret = null;
-    this.activeBlock = null;
+    this.clearSelection();
     this.busy = false;
     this.restoring = null;
     if (this.addedClass) this.root.classList.remove('ett-editor');
@@ -290,13 +319,8 @@ export default class EditorToolbar {
     let doc = this.root.ownerDocument;
     let refresh = () => this.refresh();
     let reset = (event) => {
-      let path = event.composedPath();
-
-      if (path.includes(this.holder) || path.includes(this.popup.element)) return;
-
-      this.ranges = [];
-      this.caret = null;
-      this.activeBlock = null;
+      if (event.composedPath().some((node) => this.isControl(node))) return;
+      this.clearSelection();
     };
 
     let onInput = (event) => {
@@ -306,19 +330,36 @@ export default class EditorToolbar {
       this.refresh();
     };
 
-    let onFocus = (event) => {
-      if (event.target.closest('.codex-editor') !== this.root) return;
-      if (event.target.closest('.ce-block')?.closest('.codex-editor') === this.root) {
-        this.activeBlock = this.editor.blocks.getBlockByElement(event.target);
+    let onBlock = (event) => {
+      let target = event.target;
+      if (target.closest('.codex-editor') !== this.root || !target.closest('.ce-block')) return;
+      let block = this.editor.blocks.getBlockByElement(target);
+      if (!block || block.holder.closest('.codex-editor') !== this.root) return;
+      if (!target.isContentEditable && !target.closest('.ce-inline-toolbar')) {
+        this.clearSelection();
+        this.activeBlock = block;
+        this.updateState();
+      } else {
+        this.activeBlock = block;
+        this.refresh();
       }
     };
 
     enableTextDrag(this.root, signal);
-    this.root.addEventListener('focusin', onFocus, { signal });
+    this.root.addEventListener('focusin', onBlock, { signal });
+    this.root.addEventListener('pointerup', onBlock, { signal });
+    this.root.addEventListener('keyup', refresh, { signal });
     this.root.addEventListener('input', onInput, { signal });
     doc.addEventListener('selectionchange', refresh, { signal });
     doc.addEventListener('pointerdown', reset, { capture: true, signal });
-    doc.addEventListener('keydown', this.shortcut.bind(this), { capture: true, signal });
+    doc.addEventListener(
+      'focusin',
+      (event) => {
+        this.externalFocus = event.composedPath().some((node) => this.isControl(node));
+      },
+      { capture: true, signal },
+    );
+    doc.defaultView.addEventListener('keydown', this.shortcut.bind(this), { capture: true, signal });
 
     this.observer = new MutationObserver(refresh);
     this.observer.observe(this.root, { subtree: true, childList: true, attributeFilter: ['contenteditable'] });
@@ -330,11 +371,19 @@ export default class EditorToolbar {
    * @returns {void}
    */
   shortcut(event) {
-    if (!(event.metaKey || event.ctrlKey) || event.altKey || event.isComposing || this.state.hidden) return;
+    if (
+      event.defaultPrevented ||
+      !(event.metaKey || event.ctrlKey) ||
+      event.altKey ||
+      event.isComposing ||
+      this.state.hidden
+    )
+      return;
 
     let restoring = this.restoring && event.target === this.root.ownerDocument.body;
 
-    if (!restoring && event.target.closest?.('.codex-editor') !== this.root) return;
+    let host = event.target !== this.root.ownerDocument.body && event.target.contains?.(this.root);
+    if (!restoring && event.target.closest?.('.codex-editor') !== this.root && !(host && capture(this.root))) return;
 
     let key = event.key.toLowerCase();
     let action = event.shiftKey ? key === 'z' && 'redo' : shortcuts[key];
@@ -373,6 +422,8 @@ export default class EditorToolbar {
       editor,
       block,
       ranges,
+      range: this.range,
+      caret: this.range?.collapsed ? this.range : null,
       parts: fragments(ranges),
       selected: [...selected],
       signal: this.listeners.signal,
@@ -380,29 +431,97 @@ export default class EditorToolbar {
   }
 
   /**
-   * Keep the last editable selection while a toolbar control or panel has focus.
-   * @returns {void}
+   * Recognize both mounted controls and host menus rendered elsewhere in the document.
+   * @param {EventTarget} node Node in the composed event path.
+   * @returns {boolean} Whether this control belongs to the toolbar.
    */
+  isControl(node) {
+    return node === this.holder || node === this.popup.element || !!this.ownsControl?.(node);
+  }
+
+  /** Forget saved editor state without changing the browser selection. */
+  clearSelection() {
+    this.ranges = [];
+    this.range = null;
+    this.activeBlock = null;
+    this.externalFocus = false;
+  }
+
+  /**
+   * Save a live selection before a host control takes focus.
+   * @returns {boolean} Whether the current selection belongs to this editor.
+   */
+  captureSelection() {
+    if (this.destroyed) return false;
+    let current = capture(this.root);
+    if (!current) return false;
+
+    this.ranges = current.ranges;
+    this.range = current.range;
+    this.activeBlock = this.editor.blocks.getBlockByElement(current.el);
+    return true;
+  }
+
+  /**
+   * Restore the original selection, including a caret or a range across fields.
+   * @returns {boolean} Whether the saved range still belongs to the active editor.
+   */
+  restoreSelection() {
+    let range = this.range;
+    if (!range || this.destroyed || !ownsRange(this.root, range)) return false;
+    let node = range.startContainer;
+    let field = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+    let selection = this.root.ownerDocument.getSelection();
+    let saved = range.cloneRange();
+    field.closest('[contenteditable]')?.focus({ preventScroll: true });
+    selection.removeAllRanges();
+    selection.addRange(saved);
+    return true;
+  }
+
+  /**
+   * Expand a caret in a link before opening an external link editor.
+   * @returns {{href: string, canUnlink: boolean}} Current link information.
+   */
+  getLink() {
+    let node = this.range?.startContainer;
+    if (node && this.range.collapsed) {
+      let element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+      let link = element?.closest('a');
+      if (link && this.root.contains(link)) {
+        this.range.selectNodeContents(link);
+        this.ranges = [this.range.cloneRange()];
+      }
+    }
+    return linkState(this.getRanges());
+  }
+
+  /** Keep selection while a toolbar control or an external panel has focus. */
   refresh() {
     if (this.destroyed) return;
-
     let focus = this.root.ownerDocument.activeElement;
-    let current = capture(this.root);
 
-    if (current) {
-      this.ranges = current.ranges;
-      this.caret = current.caret;
-      this.activeBlock = this.editor.blocks.getBlockByElement(current.el);
-    } else if (!this.busy && !this.holder.contains(focus) && !this.popup.element?.contains(focus)) {
+    if (
+      !this.captureSelection() &&
+      !this.busy &&
+      !this.holder?.contains(focus) &&
+      !this.popup.element?.contains(focus) &&
+      !this.isControl(focus) &&
+      !this.externalFocus
+    ) {
       this.ranges = [];
-      this.caret = null;
+      this.range = null;
     }
 
-    this.state = controlState({ ...this.context(this.ranges), caret: this.caret });
+    this.updateState();
+  }
 
+  /** Publish the toolbar state without reading a new browser selection. */
+  updateState() {
+    this.state = controlState(this.context(this.ranges));
     if (this.state.hidden) this.popup.close();
-
-    this.renderer.update(this.state);
+    this.renderer?.update(this.state);
+    this.onStateChange?.(this.state);
   }
 
   /**
@@ -427,7 +546,7 @@ export default class EditorToolbar {
       pressed = Object.fromEntries(choices.map((choice) => [choice, choice === textStyle]));
     }
 
-    let link = key === 'link' ? linkState(this.getRanges()) : undefined;
+    let link = key === 'link' ? this.getLink() : undefined;
     this.popup.show(key, button, { choices, pressed, link, item });
   }
 
@@ -438,8 +557,7 @@ export default class EditorToolbar {
    */
   async restore(key) {
     this.popup.close();
-    this.ranges = [];
-    this.caret = null;
+    this.clearSelection();
     let { blocks, caret } = this.editor;
     let { signal } = this.listeners;
     let doc = this.root.ownerDocument;
@@ -486,10 +604,19 @@ export default class EditorToolbar {
     }
 
     let context = this.context(ranges);
-    let control = !custom && (key === 'textColor' || key === 'backgroundColor') ? 'colorPalette' : key;
     let enabled = enabledControls(context);
 
-    if (!Object.hasOwn(enabled, control) || !enabled[control] || (!custom && key === 'colorPalette')) return false;
+    if (!Object.hasOwn(enabled, key) || !enabled[key]) return false;
+    if (!custom && (key === 'colorPalette' || this.commandGroups.has(key))) return false;
+
+    if (
+      !custom &&
+      (key === 'textColor' || key === 'backgroundColor') &&
+      value !== null &&
+      !/^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(value)
+    ) {
+      return false;
+    }
 
     this.busy = true;
 
@@ -499,7 +626,14 @@ export default class EditorToolbar {
         return await this.restoring;
       }
 
-      let target = await this.history.record((saved) => execute(key, value, context, saved), context.block, signal);
+      let apply = () => {
+        if (signal.aborted || this.editor.readOnly.isEnabled) return false;
+        if (this.allowCaret && !custom) this.restoreSelection();
+        return this.history.record((saved) => execute(key, value, context, saved), context.block, signal);
+      };
+      let target = this.onCommand
+        ? await this.onCommand({ key, value, editor: context.editor, block: context.block, signal }, apply)
+        : await apply();
 
       if (signal.aborted) return false;
       if (target?.holder && this.root.contains(target.holder)) this.activeBlock = target;
@@ -523,7 +657,7 @@ export default class EditorToolbar {
 
     this.destroyed = true;
     this.#disconnect();
-    this.renderer.destroy();
+    this.renderer?.destroy();
     this.history.clear();
     this.#histories = new WeakMap();
     this.editor = null;

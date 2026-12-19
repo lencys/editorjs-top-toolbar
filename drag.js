@@ -19,6 +19,7 @@ function field(target) {
 export function enableTextDrag(root, signal) {
   let doc = root.ownerDocument;
   let origin = null;
+  let manual = false;
 
   /**
    * Track a single primary mouse press that starts on editable text.
@@ -32,6 +33,24 @@ export function enableTextDrag(root, signal) {
     if (event.target.closest('.codex-editor') !== root) return;
 
     origin = field(event.target);
+    manual = false;
+    // In Firefox the native drag can overwrite a selection extended into a different editing host.
+    if (
+      !origin ||
+      !doc.defaultView.navigator.userAgent.includes('Firefox/') ||
+      event.shiftKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey
+    )
+      return;
+
+    let point = doc.caretPositionFromPoint(event.clientX, event.clientY);
+    if (!point || !origin.contains(point.offsetNode)) return;
+    manual = true;
+    event.preventDefault();
+    origin.focus({ preventScroll: true });
+    doc.getSelection().collapse(point.offsetNode, point.offset);
   }
 
   /**
@@ -52,7 +71,7 @@ export function enableTextDrag(root, signal) {
    * @returns {void}
    */
   function extend(event) {
-    if (!origin || !(event.buttons & 1) || origin.contains(event.target)) return;
+    if (!origin || !(event.buttons & 1) || (!manual && origin.contains(event.target))) return;
 
     let destination = field(event.target);
     if (!destination || destination.closest('.codex-editor') !== origin.closest('.codex-editor')) return;
