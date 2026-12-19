@@ -1,6 +1,7 @@
 {
   "name": "editorjs-top-toolbar",
-  "version": "0.2.0",
+  "version": "0.2.1",
+  "license": "MIT",
   "description": "A configurable, sticky formatting toolbar for Editor.js with selection-aware commands, keyboard support and pluggable renderers.",
   "type": "module",
   "main": "./index.js",

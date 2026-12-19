@@ -14,7 +14,7 @@ Version 0.2.0 adds [commands on individual items](#custom-actions-and-controls) 
 Upgrading from 0.1.1? Move each handler from the top-level `commands` option to the matching item’s `command` field.
 
 ```sh
-npm install @editorjs/editorjs editorjs-top-toolbar@0.2.0
+npm install @editorjs/editorjs editorjs-top-toolbar@0.2.1
 ```
 
 Place the toolbar outside the editor.
@@ -275,3 +275,8 @@ Run `npm run prettier` to format the JavaScript, CSS and demo HTML. Generated bu
 `npm test` rebuilds the demo before running the browser tests. Use `npm run build:demo` to rebuild it separately.
 Open the [local demo](http://127.0.0.1:8080/). The [third-party notices](https://github.com/lencys/editorjs-top-toolbar/blob/main/demo-licenses.txt)
 cover the bundled demo dependencies.
+
+## License
+
+[MIT](./LICENSE) © 2026 Lukáš Ondrejček. The bundled demo dependencies retain their
+[respective licenses](./demo-licenses.txt).
