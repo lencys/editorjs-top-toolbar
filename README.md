@@ -2,9 +2,12 @@
 
 [Try the live editor](https://lencys.github.io/editorjs-top-toolbar/) · [npm package](https://www.npmjs.com/package/editorjs-top-toolbar) · [Demo source](https://github.com/lencys/editorjs-top-toolbar/blob/main/demo.js)
 
-A sticky formatting toolbar for Editor.js with configurable controls and per-editor history. In the demo,
-select text in either editor to [switch the shared toolbar](#share-one-toolbar-between-editors). Apply a
-color with **A** or add a paragraph with **+¶**. Open **View Editor.js JSON** to inspect the active document.
+A sticky formatting toolbar for Editor.js with configurable controls and per-editor history.
+
+![Apply bold, text color and a highlight in one editor, then center a heading and undo the change in the other](./docs/editorjs-top-toolbar.gif)
+
+In the demo, select text in either editor to [switch the shared toolbar](#share-one-toolbar-between-editors).
+Apply a color with **A** or add a paragraph with **+¶**. Open **View Editor.js JSON** to inspect the active document.
 
 ## Quick start
 
